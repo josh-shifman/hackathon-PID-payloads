@@ -22,10 +22,10 @@ from theme import ACCENT as GREEN
 from theme import BG as PAPER
 from theme import FIELD as GREEN_SOFT
 from theme import FONT, LINE, MUTED, setup
-from theme import PANEL as CARD
+from theme import SURFACE as CARD
 from theme import TEXT as INK
 
-STAR, WARN = "#eac77d", "#382e1f"
+STAR, WARN = "#815813", "#f4ead3"
 DEFAULT_URL = os.environ.get("PID_CATALOGUE_URL", "http://localhost:8000")
 
 
