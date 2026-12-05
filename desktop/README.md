@@ -1,6 +1,6 @@
 # PID Payloads robotics workspace
 
-Open **PID Component Library.exe** on Windows. From the checkout, double-click **Launch Component Library.cmd**. The desktop has **Simulation** and **Component library** tabs. On first launch the simulation opens a stock TurtleBot3 Burger with no library hardware attached.
+Open **PID Component Library.exe** on Windows. From the checkout, double-click **Launch Component Library.cmd**. The desktop has **Simulation**, **Component library** and **VS Code** tabs. On first launch the simulation opens a stock TurtleBot3 Burger with no library hardware attached.
 
 ## Build a robot assembly
 
@@ -13,9 +13,11 @@ Open **PID Component Library.exe** on Windows. From the checkout, double-click *
 
 ## Edit and test a sketch
 
-On Windows, install Visual Studio Code and make Arduino CLI available on PATH. Run `arduino-cli core install arduino:avr` once. Load the SO-101 example and select the **VS Code** tab. The target board and processor appear above the embedded sketch. Edit the sketch, save with **Ctrl+S**, then click **Run in MuJoCo**. The viewer opens in its own window with the assembly and bindings captured when you started the test.
+On Windows, install Visual Studio Code and make Arduino CLI available on PATH. Run `arduino-cli core install arduino:avr` once. Add the Uno to your assembly, then choose **Controller wiring → Edit sketch in VS Code**, or open the **VS Code** tab. The target board and processor appear above the embedded sketch.
 
-The editor keeps a working sketch for each board under `%LOCALAPPDATA%\PID Payloads\sketches`. The first time you open a board, it starts from the attached sketch or the bundled example. To include a tested change in a portable export, attach the updated source and compiled firmware under **Models & firmware**.
+To test your sketch, mount the HC-SR04 and configure the controller wiring, or load the SO-101 firmware demo. Save with **Ctrl+S**, then click **Run in MuJoCo**. The viewer opens in its own window with a snapshot of the current robot, mounts and wiring.
+
+The editor keeps a working sketch for each board under `%LOCALAPPDATA%\PID Payloads\sketches`. The first time you open a board, it starts from the attached sketch or the bundled example. To include a tested change in a portable export, attach the updated sketch and its compiled firmware to the Uno in **Component library**.
 
 ## Shared parts catalogue
 
