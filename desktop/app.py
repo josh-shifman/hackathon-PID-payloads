@@ -66,7 +66,7 @@ class Library:
             k: tk.StringVar(value=v) for k, v in workspace.bindings().items()
         }
         setup(root)
-        root.title(f"PID Payloads  /  {project.name}" if project else "PID Payloads  /  Component library")
+        root.title(f"Actuate  /  {project.name}" if project else "Actuate  /  Component library")
         root.geometry("1230x790")
         root.minsize(970, 660)
         top = frame(root, BG, padx=20, pady=11)
@@ -86,7 +86,7 @@ class Library:
                 fill=ACCENT,
                 outline="",
             )
-        label(top, "PID Payloads", 17, bold=True).pack(side="left")
+        label(top, "Actuate", 17, bold=True).pack(side="left")
         if project:
             label(top, "/", 14, MUTED).pack(side="left", padx=(12, 0))
             label(top, project.name, 14, ACCENT, bold=True).pack(side="left", padx=(10, 0))
@@ -498,7 +498,7 @@ class Shell:
         self.library = None
         for child in self.root.winfo_children():
             child.destroy()
-        self.root.title("PID Payloads  /  Projects")
+        self.root.title("Actuate  /  Projects")
         HomeScreen(self.root, self.open_project).pack(fill="both", expand=True)
 
     def open_path(self, path):

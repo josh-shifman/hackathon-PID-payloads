@@ -47,7 +47,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="PID Payloads parts catalogue", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Actuate parts catalogue", version="0.2.0", lifespan=lifespan)
 # Lets any local frontend (React, plain HTML, ...) call the API during development.
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 

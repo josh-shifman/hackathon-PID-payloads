@@ -74,13 +74,13 @@ class ShellTests(unittest.TestCase):
             try:
                 shell = app.Shell(root)
                 shell.show_home()
-                self.assertEqual(root.title(), "PID Payloads  /  Projects")
+                self.assertEqual(root.title(), "Actuate  /  Projects")
 
                 first = projects.create_project(tmp, "First")
                 shell.open_project(first)
                 root.update()
                 lib = shell.library
-                self.assertEqual(root.title(), "PID Payloads  /  First")
+                self.assertEqual(root.title(), "Actuate  /  First")
                 self.assertEqual(
                     [lib.tabs.tab(t, "text") for t in lib.tabs.tabs()],
                     ["Workflow", "Simulation", "Component library", "IDE"],
@@ -119,7 +119,7 @@ class ShellTests(unittest.TestCase):
                 lib.close_project()
                 root.update()
                 self.assertIsNone(shell.library)
-                self.assertEqual(root.title(), "PID Payloads  /  Projects")
+                self.assertEqual(root.title(), "Actuate  /  Projects")
                 self.assertEqual([e["name"] for e in projects.recent_projects()], ["First"])
 
                 # A second project has its own, separate workspace.
