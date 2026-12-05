@@ -6,15 +6,6 @@ const API = "/api";
 const app = document.getElementById("app");
 let parts = [];
 
-// Preview renders made with MuJoCo by webapp/scripts/render_previews.py.
-const IMAGES = {
-  "tt-motor": "img/motor.png",
-  "wheel-65mm": "img/wheel.png",
-  "uno-r3": "img/board.png",
-  "esp32-devkit": "img/board.png",
-  "hc-sr04": "img/sensor.png",
-};
-
 const SHOWCASE = [
   { img: "img/robot-car.png", title: "Robot car", note: "assembled from catalogue parts" },
   { img: "img/so101.png", title: "SO-101 arm", note: "real Arduino firmware in MuJoCo" },
@@ -60,10 +51,25 @@ const cheapest = (part) => {
   return priced.length ? priced.reduce((a, b) => (b.price < a.price ? b : a)) : null;
 };
 
-function thumb(part) {
-  const src = IMAGES[part.id];
+function thumb(part, src = part.images[0]) {
   return h("div", { class: "thumb" },
     src ? h("img", { src, alt: part.name, loading: "lazy" }) : h("span", { class: "glyph" }, part.kind));
+}
+
+function priceRange(part) {
+  if (part.price_min == null) return null;
+  const cur = part.currency ? ` ${part.currency}` : "";
+  return part.price_min === part.price_max
+    ? `$${part.price_min.toFixed(2)}${cur}`
+    : `$${part.price_min.toFixed(2)} – $${part.price_max.toFixed(2)}${cur}`;
+}
+
+function stars(rating, count) {
+  if (!count) return h("span", { class: "stars muted" }, "No reviews yet");
+  const full = Math.round(rating);
+  return h("span", { class: "stars", title: `${rating} out of 5` },
+    h("span", { class: "star-glyphs" }, "★".repeat(full) + "☆".repeat(5 - full)),
+    ` ${rating.toFixed(1)} (${count})`);
 }
 
 function badges(part) {
@@ -197,7 +203,12 @@ function homePage(scrollTo) {
 // ---------- Catalogue ----------
 
 function cataloguePage(kind) {
-  const state = { kind: kind || "all", q: "" };
+  const state = { kind: kind || "all", q: "", sort: "name" };
+  const sorters = {
+    name: (a, b) => a.name.localeCompare(b.name),
+    price: (a, b) => (a.price_min ?? Infinity) - (b.price_min ?? Infinity),
+    rating: (a, b) => (b.rating ?? 0) - (a.rating ?? 0) || b.review_count - a.review_count,
+  };
   const kinds = ["all", ...new Set(parts.map((p) => p.kind))];
   const grid = h("div", { class: "grid" });
 
@@ -205,7 +216,7 @@ function cataloguePage(kind) {
     const q = state.q.toLowerCase();
     const shown = parts.filter((p) =>
       (state.kind === "all" || p.kind === state.kind) &&
-      [p.name, p.subtitle, p.id, p.description].join(" ").toLowerCase().includes(q));
+      [p.name, p.subtitle, p.id, p.description].join(" ").toLowerCase().includes(q)).sort(sorters[state.sort]);
     grid.replaceChildren(...(shown.length ? shown.map(card) : [h("p", { class: "muted" }, "No parts match.")]));
   };
   const chips = h("div", { class: "chips" }, kinds.map((k) =>
@@ -227,6 +238,10 @@ function cataloguePage(kind) {
       h("p", { class: "muted" }, `${parts.length} parts · specs, vendors and MuJoCo models`)),
     h("div", { class: "toolbar" },
       h("input", { type: "search", placeholder: "Search parts (e.g. ultrasonic, motor)…", oninput: (e) => { state.q = e.target.value; renderGrid(); } }),
+      h("select", { class: "sort", "aria-label": "Sort", onchange: (e) => { state.sort = e.target.value; renderGrid(); } },
+        h("option", { value: "name" }, "Sort: name"),
+        h("option", { value: "price" }, "Sort: lowest price"),
+        h("option", { value: "rating" }, "Sort: top rated")),
       chips),
     grid));
   renderGrid();
@@ -234,14 +249,15 @@ function cataloguePage(kind) {
 }
 
 function card(part) {
-  const best = cheapest(part);
+  const range = priceRange(part);
   return h("a", { class: "card", href: `#/part/${part.id}` },
     thumb(part),
     h("div", { class: "card-body" },
       badges(part),
       h("h3", {}, part.name),
       h("div", { class: "muted" }, part.subtitle),
-      h("div", { class: "price" }, best ? `from ${money(best)}` : h("span", { class: "muted" }, "No price yet"))));
+      stars(part.rating, part.review_count),
+      h("div", { class: "price" }, range || h("span", { class: "muted" }, "No price yet"))));
 }
 
 // ---------- Part page ----------
@@ -273,14 +289,22 @@ async function partPage(id) {
     return;
   }
   const part = await res.json();
+  let mainThumb = thumb(part);
+  const gallery = part.images.length > 1 && h("div", { class: "gallery" }, part.images.map((src) =>
+    h("button", { class: "gallery-item", onclick: () => { const next = thumb(part, src); mainThumb.replaceWith(next); mainThumb = next; } },
+      h("img", { src, alt: "" }))));
+  const range = priceRange(part);
   app.replaceChildren(h("div", { class: "container detail" },
     h("a", { href: "#/parts" }, "← All parts"),
     h("div", { class: "detail-top" },
-      thumb(part),
+      h("div", {}, mainThumb, gallery),
       h("div", {},
         badges(part),
         h("h1", {}, part.name),
         h("p", { class: "muted" }, part.subtitle),
+        h("div", { class: "detail-meta" },
+          stars(part.rating, part.review_count),
+          range && h("span", { class: "range" }, range)),
         part.description && h("p", {}, part.description),
         h("div", { class: "ctas", style: "justify-content:flex-start;margin-top:20px" },
           part.model_url && h("a", { class: "btn btn-primary", href: part.model_url }, "Download MuJoCo model"),
@@ -292,8 +316,57 @@ async function partPage(id) {
       h("div", { class: "panel" }, h("h2", {}, "MuJoCo model"),
         part.model_url ? h("p", {}, `File: ${part.model_file}`) : h("p", { class: "muted" }, "No simulation model yet."),
         part.provenance && h("p", { class: "muted" }, part.provenance))),
+    reviewsPanel(part),
     isDummy(part) && h("p", { class: "note" }, "This is example data. Specs are typical values and prices are made up.")));
   window.scrollTo(0, 0);
+}
+
+function reviewsPanel(part) {
+  const url = `${API}/parts/${encodeURIComponent(part.id)}/reviews`;
+  const list = h("div", { class: "reviews" }, h("p", { class: "muted" }, "Loading reviews…"));
+  const load = async () => {
+    const reviews = await (await fetch(url)).json();
+    list.replaceChildren(...(reviews.length ? reviews.map((r) =>
+      h("div", { class: "review" },
+        h("div", { class: "review-head" },
+          h("b", {}, r.author),
+          h("span", { class: "star-glyphs" }, "★".repeat(r.rating) + "☆".repeat(5 - r.rating)),
+          h("span", { class: "muted" }, new Date(r.created_at).toLocaleDateString())),
+        r.comment && h("p", {}, r.comment)))
+      : [h("p", { class: "muted" }, "No reviews yet. Be the first.")]));
+  };
+
+  const message = h("p", { class: "form-msg muted" });
+  const form = h("form", {
+    class: "review-form",
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(form));
+      const res = await fetch(url, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ author: data.author, rating: Number(data.rating), comment: data.comment }),
+      });
+      if (res.ok) { form.reset(); message.textContent = "Thanks, your review is posted."; load(); refreshParts(); }
+      else message.textContent = "Couldn't post that. Check your name and rating.";
+    },
+  },
+    h("h3", {}, "Leave a review"),
+    h("div", { class: "form-row" },
+      h("input", { name: "author", placeholder: "Your name", required: "", maxlength: "60" }),
+      h("select", { name: "rating", required: "", "aria-label": "Rating" },
+        [5, 4, 3, 2, 1].map((n) => h("option", { value: String(n) }, `${"★".repeat(n)}  ${n}`)))),
+    h("textarea", { name: "comment", rows: "3", maxlength: "2000", placeholder: "How well did the simulation match the real part?" }),
+    h("button", { class: "btn btn-primary btn-small", type: "submit" }, "Post review"),
+    message);
+
+  load();
+  return h("div", { class: "panel reviews-panel" },
+    h("h2", {}, "Ratings and comments ", stars(part.rating, part.review_count)),
+    list, form);
+}
+
+async function refreshParts() {
+  parts = await (await fetch(`${API}/parts`)).json();
 }
 
 // ---------- Router ----------
