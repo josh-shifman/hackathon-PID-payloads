@@ -65,3 +65,53 @@ def test_rejects_bad_id_and_bad_vendor_link(client):
 
 def test_unknown_part_is_404(client):
     assert client.get("/api/parts/nope").status_code == 404
+
+
+def test_price_range_and_images(client):
+    motor = client.get("/api/parts/tt-motor").json()
+    assert (motor["price_min"], motor["price_max"], motor["currency"]) == (1.80, 9.99, "AUD")
+    assert motor["images"] == ["/img/motor.png"]
+    assert client.get(motor["images"][0]).status_code == 200
+    uno = client.get("/api/parts/uno-r3").json()
+    assert uno["price_min"] is None and uno["price_max"] is None
+
+
+def test_ratings_and_comments(client):
+    before = client.get("/api/parts/l298n").json()
+    assert before["rating"] is None and before["review_count"] == 0
+
+    for rating in (5, 2):
+        res = client.post("/api/parts/l298n/reviews", json={"author": "Tester", "rating": rating, "comment": "ok"})
+        assert res.status_code == 201
+
+    after = client.get("/api/parts/l298n").json()
+    assert after["rating"] == 3.5 and after["review_count"] == 2
+    assert [r["rating"] for r in client.get("/api/parts/l298n/reviews").json()] == [2, 5]
+
+
+def test_bad_reviews_are_rejected(client):
+    assert client.post("/api/parts/l298n/reviews", json={"author": "x", "rating": 6}).status_code == 422
+    assert client.post("/api/parts/l298n/reviews", json={"author": "  ", "rating": 3}).status_code == 422
+    assert client.post("/api/parts/nope/reviews", json={"author": "x", "rating": 3}).status_code == 404
+
+
+def test_old_database_gets_new_columns(tmp_path):
+    """A database made before images/reviews existed still works after an upgrade."""
+    import sqlite3
+
+    from sqlalchemy import create_engine, inspect
+
+    import app.db as db
+
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE part (id VARCHAR PRIMARY KEY, kind VARCHAR, name VARCHAR, vendors JSON)")
+    original = db.engine
+    db.engine = create_engine(f"sqlite:///{path}")
+    try:
+        db.SQLModel.metadata.create_all(db.engine)
+        db.add_missing_columns()
+        columns = {c["name"] for c in inspect(db.engine).get_columns("part")}
+        assert {"images", "approved", "model_content"} <= columns
+    finally:
+        db.engine = original
