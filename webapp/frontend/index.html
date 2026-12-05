@@ -3,21 +3,40 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PID Payloads · Parts catalogue</title>
+  <title>PID Payloads · Simulation-ready robot parts</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&family=Saira:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="#/">PID Payloads <span>Parts catalogue</span></a>
-    <nav><a href="/docs" target="_blank" rel="noopener">API docs</a></nav>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="#/">
+        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="9" fill="currentColor"/>
+          <path d="M5 19h5l3-9 4 13 3-7h7" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>PID <b>Payloads</b></span>
+      </a>
+      <nav class="links">
+        <a href="#/">Home</a>
+        <a href="#/parts">Catalogue</a>
+        <a href="#/#how">How it works</a>
+        <a href="#/#agent">Agents</a>
+        <a href="#/#about">About</a>
+      </nav>
+      <a class="btn btn-primary nav-cta" href="#/parts">Browse parts</a>
+    </div>
   </header>
 
-  <main id="app" class="container">
-    <p class="muted">Loading…</p>
-  </main>
+  <main id="app"><p class="container muted pad">Loading…</p></main>
 
-  <footer class="container footer muted">
-    Simulation-ready robot parts for MuJoCo · <span id="status">checking server…</span>
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>PID Payloads · built at the Alloy Robotics hackathon</span>
+      <span id="status" class="muted">checking server…</span>
+    </div>
   </footer>
 
   <script src="app.js"></script>

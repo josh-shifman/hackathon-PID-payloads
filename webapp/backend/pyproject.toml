@@ -11,7 +11,11 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "httpx>=0.27"]
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",
+    "pillow>=13.0.0",
+]
 
 # This app has its own environment (webapp/backend/.venv) so its dependencies
 # never clash with the emulator, simulation or telemetry code elsewhere in the repo.
