@@ -9,6 +9,7 @@ import threading
 import time
 import tkinter as tk
 import unittest
+import zipfile
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +27,31 @@ from theme import setup
 
 
 class ReviewTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("mujoco") and shutil.which("node") and importlib.util.find_spec("mcap"),
+                         "requires MuJoCo, Node and MCAP")
+    def test_bundled_bench_without_viewport(self):
+        import mujoco
+        from mcap.reader import make_reader
+        with ExitStack() as stack:
+            folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="Sensor bench ")))
+            store = Workspace(folder/"workspace.sqlite3")
+            stack.callback(store.db.close)
+            store.load_example("bench")
+            store.export(folder/"bench.zip", include_runner=False)
+            with zipfile.ZipFile(folder/"bench.zip") as archive:
+                archive.extractall(folder)
+            model = mujoco.MjModel.from_xml_path(str(folder/"scene.xml"))
+            sim = SimpleNamespace(model=model, doc=None, title=SimpleNamespace(get=lambda: "bench"), scene=None)
+            config, manifest, assets, _ = assembly(sim, store)
+            snapshot = folder/"bench.mjb"
+            mujoco.mj_saveModel(model, str(snapshot))
+            run = measure(snapshot, config, manifest, assets, limits_for(config["checks"], {}), threading.Event(), lambda _: None)
+            self.assertEqual(run["checks"]["latency"]["value"], 44)
+            self.assertEqual(alloy_mcp.evidence(run)["selected_sensor"]["name"], "HC-SR04")
+            export_mcap(run, folder/"bench.mcap")
+            with (folder/"bench.mcap").open("rb") as recording:
+                self.assertEqual(sum(1 for _ in make_reader(recording).iter_messages(topics=["/pid/samples"])), 600)
+
     def test_measurements_layout_at_windows_display_scales(self):
         config = {"robot": "TurtleBot3 Burger", "sensors": [], "cameras": [], "firmware_sha256": None,
                   "checks": ["warnings", "travel"], "target": False, "bound": None}
