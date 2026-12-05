@@ -1,0 +1,2 @@
+mujoco==4.1.0
+tkinterdnd2==0.7.0
