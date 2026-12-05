@@ -23,20 +23,116 @@ class Check:
     unit: str
     direction: str
     default: float
+    purpose: str
+    signals: tuple[str, ...]
 
 
 CHECKS = {
-    "warnings": Check("Physics warnings", "count", "≤", 0),
-    "travel": Check("Peak body displacement", "m", "≤", 0.5),
-    "finite": Check("Finite sensor readings", "%", "≥", 100),
-    "returns": Check("Range rays with a return", "%", "≥", 90),
-    "error": Check("Peak target range error", "cm", "≤", 2),
-    "contrast": Check("Lowest camera frame contrast", "%", "≥", 5),
-    "latency": Check("Near-step response", "ms", "≤", 30),
-    "near": Check("Near mean PWM duty", "%", "≤", 5),
-    "far_min": Check("Lower far-phase mean duty", "%", "≥", 59),
-    "far_max": Check("Higher far-phase mean duty", "%", "≤", 67),
+    "warnings": Check("Physics warnings", "count", "≤", 0, "Count accumulated MuJoCo physics warnings.", ("warnings",)),
+    "travel": Check("Peak body displacement", "m", "≤", 0.5,
+                    "Measure the largest displacement of a moving robot body from its starting position.", ("travel_m",)),
+    "finite": Check("Finite sensor readings", "%", "≥", 100,
+                    "Measure the share of finite sensor components, averaged over all time steps.", ("finite_pct",)),
+    "returns": Check("Range rays with a return", "%", "≥", 90,
+                     "Measure the share of scalar range rays with a finite, nonnegative distance, averaged over the run.", ("return_pct",)),
+    "error": Check("Peak target range error", "cm", "≤", 2,
+                   "Compare the mounted rangefinder with the commanded target distance at every step. A missing return fails the check.",
+                   ("target_cm", "range_cm")),
+    "contrast": Check("Lowest camera frame contrast", "%", "≥", 5,
+                      "Measure the brightness span of each camera's final frame and take the lowest contrast.", ("camera_contrast_pct",)),
+    "latency": Check("Near-step response", "ms", "≤", 30,
+                     "Time the controller from the near target step until the first of three consecutive PWM readings at or below the near-duty limit. PWM must start above that limit.",
+                     ("target_cm", "pwm_pct")),
+    "near": Check("Near mean PWM duty", "%", "≤", 5,
+                  "Average the controller's PWM duty over the final 100 ms of the near phase.", ("target_cm", "pwm_pct")),
+    "far_min": Check("Lower far-phase mean duty", "%", "≥", 59,
+                     "Take the lower of the two far-phase PWM averages, using the final 100 ms of each phase.", ("target_cm", "pwm_pct")),
+    "far_max": Check("Higher far-phase mean duty", "%", "≤", 67,
+                     "Take the higher of the two far-phase PWM averages, using the final 100 ms of each phase.", ("target_cm", "pwm_pct")),
 }
+
+# Channels with no commanded reference are checked for finite values in their native units.
+SENSOR_OUTPUTS = {
+    "accelerometer": ("m/s²", "local acceleration along three axes"),
+    "gyro": ("rad/s", "local angular velocity about three axes"),
+    "velocimeter": ("m/s", "local linear velocity along three axes"),
+    "force": ("N", "the three components of force at the sensor site"),
+    "torque": ("N·m", "the three components of torque at the sensor site"),
+    "jointpos": ("model joint units", "the position of the measured joint"),
+    "jointvel": ("model joint units/s", "the velocity of the measured joint"),
+    "clock": ("s", "simulation time"),
+}
+
+
+def test_plan(limits):
+    return {key: {"label": spec.label, "purpose": spec.purpose, "signals": list(spec.signals),
+                  "op": spec.direction, "limit": limits[key], "unit": spec.unit}
+            for key, spec in CHECKS.items() if key in limits}
+
+
+def sensor_channels(config, limits):
+    """Describe only the sensors and cameras in the recorded model."""
+    channels = []
+    types = config.get("sensor_types", [])
+    for i, name in enumerate(config.get("sensors", [])):
+        kind = types[i] if i < len(types) else "unspecified"
+        unit, quantity = SENSOR_OUTPUTS.get(kind, ("model units", "the model's sensor signal"))
+        checks = ["finite"]
+        expected = f"Report {quantity} as finite values. This test sets no reference value for this signal."
+        if i in config.get("rays", []):
+            kind, unit = "rangefinder", "cm"
+            checks.append("returns")
+            expected = "Return a distance to the first surface along the ray. A missing return is recorded as null."
+            if i == config.get("bound") and "error" in limits:
+                checks.append("error")
+                expected = (f"Follow the commanded target distance within {limits['error']:g} cm at each step. "
+                            "Each reading includes the target distance for that moment.")
+        channels.append({"name": name, "type": kind, "unit": unit, "expected": expected,
+                         "checks": checks, "readings": []})
+    for name in config.get("cameras", []):
+        channels.append({"name": name, "type": "camera", "unit": "% brightness span",
+                         "expected": f"The final frame should have at least {limits['contrast']:g}% brightness contrast.",
+                         "checks": ["contrast"], "readings": []})
+    return channels
+
+
+def review_context(run):
+    config = run["assembly"]
+    limits = run.get("limits", {})
+    plan = run.get("test_plan")
+    if plan is None:
+        plan = test_plan(limits)
+    checks = dict(plan)
+    for key, result in run["checks"].items():
+        checks[key] = {**plan.get(key, {}), **result}
+    channels = run.get("sensor_channels")
+    if channels is None:
+        # Earlier recordings retained individual values only for one logged ray and a single camera.
+        channels = sensor_channels(config, limits)
+        rays = config.get("rays", [])
+        ray = config.get("bound")
+        if ray is None and len(rays) == 1:
+            ray = rays[0]
+        if ray is not None:
+            rows = run["samples"]
+            indices = set(range(0, len(rows), max(1, len(rows)//16)))
+            indices.add(len(rows)-1)
+            for i in sorted(indices):
+                row = rows[i]
+                if "range_cm" in row:
+                    reading = {"time_s": row["time_s"], "value": row["range_cm"]}
+                    if "target_cm" in row:
+                        reading["target_cm"] = row["target_cm"]
+                    channels[ray]["readings"].append(reading)
+        if len(config.get("cameras", [])) == 1 and "camera_contrast_pct" in run["samples"][-1]:
+            row = run["samples"][-1]
+            channels[-1]["readings"] = [{"time_s": row["time_s"], "value": row["camera_contrast_pct"]}]
+    part = config.get("picks", {}).get("sensor")
+    bound = config.get("bound")
+    return {"robot": config["robot"], "selected_sensor": None if not part else {
+                "id": part, "name": CATALOG.get(part, {}).get("name", part),
+                "model_sensor": config["sensors"][bound] if bound is not None else None},
+            "sensor_channels": channels, "checks": checks}
 
 
 def assembly(sim, store):
@@ -87,6 +183,7 @@ def assembly(sim, store):
         "robot": robot, "checks": checks, "rays": rays, "bound": bound, "target": has_target,
         "picks": picks, "bindings": bindings, "firmware_sha256": hashlib.sha256(firmware[1]).hexdigest() if wired else None,
         "sensors": [model.sensor(i).name or f"Sensor {i}" for i in range(model.nsensor)],
+        "sensor_types": [mujoco.mjtSensor(t).name.removeprefix("mjSENS_").lower() for t in model.sensor_type],
         "cameras": [model.camera(i).name or f"Camera {i}" for i in range(model.ncam)],
     }
     profile = json.dumps([source, picks, config["sensors"], config["cameras"], bindings["actuator"]], sort_keys=True)
@@ -117,10 +214,13 @@ def measure(snapshot, config, manifest, assets, limits, cancelled, progress):
     epoch = time.time_ns()
     rows, events = [], []
     values = {}
+    channels = sensor_channels(config, limits)
+    plan = test_plan(limits)
     def recording(status, checks):
         return {"id": uuid.uuid4().hex, "status": status, "start_ns": epoch, "assembly": config,
                 "timestep_s": dt, "scene_sha256": hashlib.sha256(snapshot.read_bytes()).hexdigest(),
-                "mujoco": mujoco.__version__, "limits": limits, "checks": checks, "events": events, "samples": rows}
+                "mujoco": mujoco.__version__, "limits": limits, "checks": checks, "events": events, "samples": rows,
+                "test_plan": plan, "sensor_channels": channels}
 
     with ExitStack() as resources:
         if manifest:
@@ -144,6 +244,9 @@ def measure(snapshot, config, manifest, assets, limits, cancelled, progress):
         ray_addresses = model.sensor_adr[config["rays"]]
         bound = config["bound"]
         logged_ray = bound if bound is not None else (config["rays"][0] if len(config["rays"]) == 1 else None)
+        scalar_rays = set(config["rays"])
+        # Preserve comparable readings before and after each target change without copying every model channel every tick.
+        observation_ticks = {round(i * (ticks - 1) / 4) for i in range(5)}
         for phase, target in enumerate([0.47, 0.10, 0.47]):
             if config["target"]:
                 move_target(bridge, target)
@@ -172,6 +275,18 @@ def measure(snapshot, config, manifest, assets, limits, cancelled, progress):
                     row["range_cm"] = distance * 100 if math.isfinite(distance) and distance >= 0 else None
                 if config["target"]:
                     row["target_cm"] = target * 100
+                if tick in observation_ticks:
+                    for sensor in range(model.nsensor):
+                        address = model.sensor_adr[sensor]
+                        raw = data.sensordata[address:address + model.sensor_dim[sensor]]
+                        components = [float(v) if math.isfinite(v) else None for v in raw]
+                        value = components[0] if len(components) == 1 else components
+                        reading = {"time_s": row["time_s"], "value": value}
+                        if sensor in scalar_rays:
+                            reading["value"] = value * 100 if value is not None and value >= 0 else None
+                        if sensor == bound and config["target"]:
+                            reading["target_cm"] = row["target_cm"]
+                        channels[sensor]["readings"].append(reading)
                 if runtime:
                     row.update(pwm_pct=runtime.last["duty"] * 100, triggers=runtime.last["triggers"],
                                echoes=runtime.last["echoes"], control=float(data.ctrl[bridge.actuator]))
@@ -184,7 +299,9 @@ def measure(snapshot, config, manifest, assets, limits, cancelled, progress):
                 for camera in range(model.ncam):
                     renderer.update_scene(data, camera=camera)
                     brightness = renderer.render().mean(axis=2)
-                    contrasts.append(float(np.ptp(brightness) / 255 * 100))
+                    contrast = float(np.ptp(brightness) / 255 * 100)
+                    contrasts.append(contrast)
+                    channels[model.nsensor + camera]["readings"].append({"time_s": rows[-1]["time_s"], "value": contrast})
                 values["contrast"] = min(contrasts)
                 rows[-1]["camera_contrast_pct"] = values["contrast"]
     values["warnings"] = max(r["warnings"] for r in rows)
@@ -231,14 +348,27 @@ def export_mcap(run, path):
         with temporary.open("wb") as stream:
             writer = Writer(stream)
             writer.start()
+            context = review_context(run)
+            channels = [{k: v for k, v in channel.items() if k != "readings"} for channel in context["sensor_channels"]]
             writer.add_metadata("pid.run", {"run_id": run["id"], "robot": run["assembly"]["robot"],
                                             "status": run["status"], "scene_sha256": run["scene_sha256"],
                                             "firmware_sha256": run["assembly"]["firmware_sha256"] or "",
                                             "limits": json.dumps(run["limits"]), "timestep_s": str(run["timestep_s"]),
-                                            "bindings": json.dumps(run["assembly"]["bindings"])})
+                                            "bindings": json.dumps(run["assembly"]["bindings"]),
+                                            "selected_sensor": json.dumps(context["selected_sensor"]),
+                                            "sensor_channels": json.dumps(channels),
+                                            "test_plan": json.dumps(run.get("test_plan", test_plan(run["limits"])))})
             scorecard = [{"time_s": run["samples"][-1]["time_s"], "check": key, **check}
                          for key, check in run["checks"].items()]
-            for topic, records in [("samples", run["samples"]), ("events", run["events"]), ("checks", scorecard)]:
+            sensor_rows = []
+            for index, channel in enumerate(context["sensor_channels"]):
+                for reading in channel["readings"]:
+                    value = reading["value"]
+                    sensor_rows.append({"channel_index": index, "sensor": channel["name"], "unit": channel["unit"],
+                                        **{k: v for k, v in reading.items() if k != "value"},
+                                        "components": value if isinstance(value, list) else [value]})
+            for topic, records in [("samples", run["samples"]), ("events", run["events"]),
+                                   ("checks", scorecard), ("sensor_readings", sensor_rows)]:
                 if not records:
                     continue
                 properties = {}
@@ -248,6 +378,8 @@ def export_mcap(run, path):
                             properties[key] = {"type": "string"}
                         elif isinstance(value, bool):
                             properties[key] = {"type": "boolean"}
+                        elif isinstance(value, list):
+                            properties[key] = {"type": "array", "items": {"type": ["number", "null"]}}
                         else:
                             properties[key] = {"type": ["number", "null"]}
                 schema = writer.register_schema("pid." + topic, "jsonschema", json.dumps(
