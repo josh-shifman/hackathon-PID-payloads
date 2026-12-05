@@ -11,6 +11,12 @@ Open **PID Component Library.exe** on Windows. From the checkout, double-click *
 5. For firmware, select **Arduino Uno R3** in the library. Choose **Use example firmware** or attach your sketch and its compiled Uno application HEX. In Arduino IDE choose **Arduino Uno → Sketch → Export Compiled Binary**. Attach the .ino first and then the HEX without the bootloader. Replacing a sketch clears the previous binary.
 6. Choose **Add to simulation** on the Uno. In **Controller wiring**, select a named actuator with a finite control range and set the trigger, echo and PWM pins. The example uses D7, D8 and D9. Choose **Save wiring → Run firmware**. The Uno is an emulated controller, so it needs wiring only. Its single PWM output maps from 0–100% across the actuator’s full control range. On the stock TurtleBot either wheel may be bound. Independent two-wheel firmware control needs a second output adapter.
 
+## Edit and test a sketch
+
+On Windows, install Visual Studio Code and make Arduino CLI available on PATH. Run `arduino-cli core install arduino:avr` once. Load the SO-101 example and select the **VS Code** tab. The target board and processor appear above the embedded sketch. Edit the sketch, save with **Ctrl+S**, then click **Run in MuJoCo**. The viewer opens in its own window with the assembly and bindings captured when you started the test.
+
+The editor keeps a working sketch for each board under `%LOCALAPPDATA%\PID Payloads\sketches`. The first time you open a board, it starts from the attached sketch or the bundled example. To include a tested change in a portable export, attach the updated source and compiled firmware under **Models & firmware**.
+
 ## Online catalogue
 
 In **Component library**, click **Browse online catalogue…** to open the shared parts catalogue: the same parts, pictures, prices, vendor links, ratings and comments as the website. Parts this app can already simulate (Uno, HC-SR04) are marked **Simulate in this app**, with **Open in library** and **Use this model in my project** (replaces the part's model in your project with the catalogue's version, checked like a manual import). **Save part bundle…** saves any part's model, behaviour and profile as one JSON file.
