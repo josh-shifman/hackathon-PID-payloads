@@ -321,8 +321,12 @@ class EditorPane(ttk.Frame):
         self.run.configure(state="normal" if board and not self.busy else "disabled")
 
     def activate(self):
-        if self.board and self.winfo_ismapped() and not self.attempted:
+        if not self.winfo_ismapped():
+            return
+        if self.board and not self.attempted:
             self.launch()
+        elif self.buffer is not None:
+            self.refresh_files()
 
     def close(self):
         if self.hwnd:
