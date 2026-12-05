@@ -1,4 +1,4 @@
-"""Projects (KiCad-style Home screen) and the VS Code tab's Run in MuJoCo flow."""
+"""Projects (KiCad-style Home screen) and the IDE tab's Run in MuJoCo flow."""
 
 import json
 import tempfile
@@ -81,7 +81,38 @@ class ShellTests(unittest.TestCase):
                 root.update()
                 lib = shell.library
                 self.assertEqual(root.title(), "PID Payloads  /  First")
-                self.assertEqual([lib.tabs.tab(t, "text") for t in lib.tabs.tabs()], ["Simulation", "Component library", "VS Code"])
+                self.assertEqual(
+                    [lib.tabs.tab(t, "text") for t in lib.tabs.tabs()],
+                    ["Workflow", "Simulation", "Component library", "IDE"],
+                )
+                self.assertEqual(lib.tabs.select(), str(lib.workflow))
+                from types import SimpleNamespace
+
+                robot = tmp / "Robot with spaces.xml"
+                robot.write_text(
+                    '<mujoco><worldbody><geom type="sphere" size="0.1"/></worldbody></mujoco>',
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    lib.workflow.drop_file(SimpleNamespace(data="{unsupported.step}")),
+                    "refuse_drop",
+                )
+                self.assertEqual(lib.tabs.select(), str(lib.workflow))
+                self.assertEqual(
+                    lib.workflow.drop_file(SimpleNamespace(data="{" + str(robot) + "}")),
+                    "copy",
+                )
+                self.assertEqual(lib.simulation.doc.source, robot.resolve())
+                self.assertEqual(lib.tabs.select(), str(lib.simulation))
+                workflow_button = next(
+                    widget
+                    for container in root.winfo_children()
+                    for widget in container.winfo_children()
+                    if widget.winfo_class() == "TButton"
+                    and widget.cget("text") == "Back to Workflow"
+                )
+                workflow_button.invoke()
+                self.assertEqual(lib.tabs.select(), str(lib.workflow))
                 lib.store.select("uno-r3")
                 self.assertTrue(first.workspace.is_file())
 
@@ -101,6 +132,8 @@ class ShellTests(unittest.TestCase):
                 shell.open_path(first.file)
                 root.update()
                 self.assertEqual(shell.library.store.picks(), {"board": "uno-r3"})
+                self.assertEqual(shell.library.tabs.select(), str(shell.library.workflow))
+                self.assertEqual(shell.library.simulation.doc.source, robot.resolve())
             finally:
                 if shell.library:
                     shell.library.close_project()
@@ -108,7 +141,7 @@ class ShellTests(unittest.TestCase):
 
 
 class RunInMujocoTests(unittest.TestCase):
-    """The VS Code tab compiles the sketch, attaches it to the project and runs it in Simulation."""
+    """The IDE tab compiles the sketch, attaches it to the project and runs it in Simulation."""
 
     def test_compiled_firmware_is_attached_and_run(self):
         import tkinter as tk
@@ -132,6 +165,39 @@ class RunInMujocoTests(unittest.TestCase):
 
                 sketch = lib.editor.prepare_sketch()
                 self.assertEqual(sketch.parent, project.folder / "sketches" / "uno-r3")
+                if lib.editor.buffer is not None:
+                    lib.tabs.select(lib.editor)
+                    root.update()
+                    lib.tabs.select(lib.workflow)
+                    root.update()
+                    other = project.sketch_folder("second-controller") / "Pins.h"
+                    other.parent.mkdir()
+                    other.write_text("const int pin = 7; // trigger", encoding="utf-8")
+                    lib.tabs.select(lib.editor)
+                    root.update()
+                    editor = lib.editor
+                    item = next(item for item, path in editor.file_paths.items() if path == other)
+                    editor.files.selection_set(item)
+                    root.update()
+                    self.assertEqual(editor.open_file, other)
+                    self.assertTrue(editor.buffer.tag_ranges("comment"))
+                    self.assertTrue(editor.buffer.tag_ranges("keyword"))
+                    editor.buffer.replace("1.0", "end-1c", "const int pin = 8;")
+                    editor.files.focus_force()
+                    root.update()
+                    editor.files.event_generate("<Command-s>")
+                    self.assertEqual(other.read_text(encoding="utf-8"), "const int pin = 8;")
+                    size = editor.font_size
+                    editor.files.event_generate("<Command-equal>")
+                    self.assertEqual(editor.font_size, size + 1)
+                    editor.files.event_generate("<Command-minus>")
+                    self.assertEqual(editor.font_size, size)
+                    editor.files.selection_set(next(
+                        item for item, path in editor.file_paths.items() if path == sketch
+                    ))
+                    root.update()
+                    self.assertEqual(other.read_text(encoding="utf-8"), "const int pin = 8;")
+                    self.assertEqual(editor.open_file, sketch)
                 with patch.object(lib.simulation, "run_on_robot") as run:
                     lib.editor.run_compiled(sketch.read_bytes(), FIXTURE)
                 run.assert_called_once()

@@ -1,4 +1,4 @@
-"""Windows VS Code host and firmware test pane for the component library."""
+"""Firmware editing and testing, with an embedded VS Code host on Windows."""
 
 from contextlib import closing
 import ctypes
@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -20,7 +21,25 @@ from tkinter import messagebox, ttk
 import zipfile
 
 from core import CATALOG, ROOT, Workspace
-from theme import wrap_to_width
+from theme import ACCENT, FIELD, LINE, PANEL, TEXT, wrap_to_width
+
+
+SOURCE_SUFFIXES = {".ino", ".c", ".cpp", ".h", ".hpp"}
+TOKEN_COLORS = {
+    "comment": "#82aa73", "string": "#e9af8c", "directive": "#d3a9ed",
+    "keyword": "#83baff", "number": "#bde0a1", "call": "#e8d095",
+}
+ARDUINO_TOKENS = re.compile(
+    r'(?P<comment>//[^\n]*|/\*[\s\S]*?(?:\*/|\Z))'
+    r"""|(?P<string>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')"""
+    r'|(?P<directive>^[ \t]*#\s*\w+)'
+    r'|(?P<keyword>\b(?:void|bool|byte|char|int|long|short|float|double|unsigned|signed|const|'
+    r'static|volatile|auto|class|struct|enum|if|else|switch|case|for|while|do|break|continue|'
+    r'return|true|false|HIGH|LOW|INPUT|OUTPUT|INPUT_PULLUP)\b)'
+    r'|(?P<number>\b(?:0[xX][0-9a-fA-F]+|[0-9]+(?:\.[0-9]*)?)(?:[uUlLfF]+)?\b)'
+    r'|(?P<call>\b[A-Za-z_]\w*(?=[ \t]*\())',
+    re.MULTILINE,
+)
 
 
 def code_executable():
@@ -85,7 +104,7 @@ def configure_display():
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 
-def compile_sketch(sketch, fqbn, cli, events):
+def compile_sketch(sketch, fqbn, cli, events, companions):
     """Worker thread: compile with Arduino CLI; report ("compiled", (sketch, hex)) or ("error", msg)."""
     try:
         with tempfile.TemporaryDirectory(prefix="pid-compile-") as temp:
@@ -93,6 +112,10 @@ def compile_sketch(sketch, fqbn, cli, events):
             source = folder / "Robot" / "Robot.ino"
             source.parent.mkdir()
             source.write_bytes(sketch)
+            for relative, content in companions.items():
+                part = source.parent / relative
+                part.parent.mkdir(parents=True, exist_ok=True)
+                part.write_bytes(content)
             result = subprocess.run(
                 [cli, "compile", "--fqbn", fqbn, "--output-dir", str(folder / "build"), str(source.parent)],
                 capture_output=True, text=True, errors="replace",
@@ -104,13 +127,17 @@ def compile_sketch(sketch, fqbn, cli, events):
         events.put(("error", str(err)))
 
 
-def simulate(temp, robot, sketch, board, fqbn, cli, events):
+def simulate(temp, robot, sketch, board, fqbn, cli, events, companions):
     try:
         with temp as directory:
             folder = Path(directory)
             source = folder / "Robot" / "Robot.ino"
             source.parent.mkdir()
             source.write_bytes(sketch)
+            for relative, content in companions.items():
+                part = source.parent / relative
+                part.parent.mkdir(parents=True, exist_ok=True)
+                part.write_bytes(content)
             result = subprocess.run(
                 [cli, "compile", "--fqbn", fqbn, "--output-dir", str(folder / "build"),
                  str(source.parent)], capture_output=True, text=True, errors="replace",
@@ -145,6 +172,9 @@ class EditorPane(ttk.Frame):
         self.attempted = False
         self.board = self.process = self.hwnd = self.sketch = None
         self.busy = False
+        self.buffer = self.open_file = None
+        self.dirty = False
+        self.shortcuts = {}
         self.events = queue.Queue()
         header = ttk.Frame(self)
         header.pack(fill="x", padx=4, pady=(4, 6))
@@ -164,20 +194,126 @@ class EditorPane(ttk.Frame):
         )
         self.host = tk.Frame(self, bg="#1e1e1e")
         self.host.pack(fill="both", expand=True)
+        if sys.platform == "darwin":
+            self.font_size = 13
+            self.zoom_out = ttk.Button(
+                controls, text="A−", width=3, command=lambda: self.zoom(-1)
+            )
+            self.zoom_in = ttk.Button(
+                controls, text="A+", width=3, command=lambda: self.zoom(1)
+            )
+            self.zoom_out.pack(side="left", before=self.run, padx=(0, 3))
+            self.zoom_in.pack(side="left", before=self.run, padx=(0, 8))
+            style = ttk.Style(self)
+            style.configure(
+                "Firmware.Treeview", background=PANEL, fieldbackground=PANEL,
+                foreground=TEXT, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE,
+                borderwidth=0,
+            )
+            style.map(
+                "Firmware.Treeview", background=[("selected", "#354c41")],
+                foreground=[("selected", ACCENT)],
+            )
+            for orientation in ("Vertical", "Horizontal"):
+                style.configure(
+                    f"Firmware.{orientation}.TScrollbar",
+                    background=LINE, troughcolor=PANEL, bordercolor=PANEL,
+                    lightcolor=LINE, darkcolor=LINE, arrowcolor=TEXT, borderwidth=0,
+                )
+                style.map(
+                    f"Firmware.{orientation}.TScrollbar",
+                    background=[("active", "#52625c")],
+                )
+            self.save = ttk.Button(
+                controls, text="Save sketch", command=self.save_sketch, state="disabled"
+            )
+            self.save.pack(side="left", before=self.run, padx=(0, 8))
+            body = ttk.Panedwindow(self.host, orient="horizontal")
+            body.pack(fill="both", expand=True)
+            sidebar = ttk.Frame(body, width=215, padding=(8, 5))
+            editor = ttk.Frame(body)
+            body.add(sidebar, weight=0)
+            body.add(editor, weight=1)
+            ttk.Label(sidebar, text="Microcontrollers").pack(anchor="w", pady=(0, 6))
+            self.files = ttk.Treeview(
+                sidebar, show="tree", selectmode="browse", style="Firmware.Treeview"
+            )
+            file_scroll = ttk.Scrollbar(
+                sidebar, command=self.files.yview, style="Firmware.Vertical.TScrollbar"
+            )
+            file_scroll.pack(side="right", fill="y")
+            self.files.configure(yscrollcommand=file_scroll.set)
+            self.files.pack(fill="both", expand=True)
+            self.files.column("#0", width=205, minwidth=120)
+            self.files.bind("<<TreeviewSelect>>", self.select_file)
+            self.file_paths = {}
+            scrollbar = ttk.Scrollbar(editor, style="Firmware.Vertical.TScrollbar")
+            scrollbar.pack(side="right", fill="y")
+            self.buffer = tk.Text(
+                editor, bg="#1e1e1e", fg="#edf2ed", insertbackground="#edf2ed",
+                selectbackground="#354c41", font=("Menlo", self.font_size), padx=12, pady=10,
+                borderwidth=0, highlightthickness=1, highlightbackground=LINE,
+                highlightcolor=FIELD,
+                undo=True, wrap="none", state="disabled", yscrollcommand=scrollbar.set,
+            )
+            self.buffer.pack(fill="both", expand=True)
+            scrollbar.configure(command=self.buffer.yview)
+            horizontal = ttk.Scrollbar(
+                editor, orient="horizontal", command=self.buffer.xview,
+                style="Firmware.Horizontal.TScrollbar",
+            )
+            horizontal.pack(fill="x")
+            self.buffer.configure(xscrollcommand=horizontal.set)
+            root = self.winfo_toplevel()
+            for shortcut, action in (
+                ("<Command-s>", self.save_sketch),
+                ("<Command-equal>", lambda: self.zoom(1)),
+                ("<Command-plus>", lambda: self.zoom(1)),
+                ("<Command-minus>", lambda: self.zoom(-1)),
+            ):
+                self.shortcuts[shortcut] = root.bind(
+                    shortcut, lambda _event, action=action: self.ide_shortcut(action), add="+"
+                )
+            for token, color in TOKEN_COLORS.items():
+                self.buffer.tag_configure(token, foreground=color)
+            self.buffer.tag_raise("sel")
+            self.buffer.bind("<<Modified>>", self.buffer_changed)
         self.host.bind("<Map>", lambda _: self.after_idle(self.activate))
         self.host.bind("<Configure>", self.resize)
         self.poll_job = self.after(200, self.poll)
         self.bind("<Destroy>", self.destroyed)
 
+    def zoom(self, delta):
+        self.font_size = min(32, max(8, self.font_size + delta))
+        self.buffer.configure(font=("Menlo", self.font_size))
+        self.zoom_out.configure(state="disabled" if self.font_size == 8 else "normal")
+        self.zoom_in.configure(state="disabled" if self.font_size == 32 else "normal")
+        return "break"
+
     def destroyed(self, event):
-        # Stop the polling timer when the pane goes away (e.g. the project is closed).
-        if event.widget is self and self.poll_job:
+        if event.widget is not self:
+            return
+        if self.poll_job:
             self.after_cancel(self.poll_job)
             self.poll_job = None
+        root = self.winfo_toplevel()
+        for shortcut, binding in self.shortcuts.items():
+            root.unbind(shortcut, binding)
 
     def refresh(self):
         board = self.library.store.picks().get("board")
         if self.board != board:
+            if self.buffer is not None and not self.save_sketch():
+                return
+            if self.buffer is not None:
+                self.buffer.configure(state="normal")
+                self.buffer.delete("1.0", "end")
+                self.buffer.edit_reset()
+                self.buffer.edit_modified(False)
+                self.dirty = False
+                self.open_file = None
+                self.buffer.configure(state="disabled")
+                self.save.configure(state="disabled")
             self.close()
             self.attempted = False
             self.board = board
@@ -186,18 +322,24 @@ class EditorPane(ttk.Frame):
         self.target.configure(text=CATALOG[board]["name"] if board else "No microcontroller selected")
         self.details.configure(text=CATALOG[board]["specs"]["Processor"] if board else
                                "Choose a board in the library and add it to your assembly.")
-        if self.process or not board:
+        if self.buffer is not None or self.process or not board:
             self.open.pack_forget()
         else:
             self.open.pack(side="left", before=self.run, padx=(0, 8))
+        if self.buffer is not None:
+            self.refresh_files()
         if board and self.winfo_ismapped() and not self.attempted:
             self.after_idle(self.activate)
         self.run.configure(text="Building…" if self.busy and self.library.project else "Run in Simulation",
                            state="normal" if board and not self.busy else "disabled")
 
     def activate(self):
-        if self.board and self.winfo_ismapped() and not self.attempted:
+        if not self.winfo_ismapped():
+            return
+        if self.board and not self.attempted:
             self.launch()
+        elif self.buffer is not None:
+            self.refresh_files()
 
     def close(self):
         if self.hwnd:
@@ -206,13 +348,15 @@ class EditorPane(ttk.Frame):
             self.process.terminate()
         self.process = self.hwnd = None
 
-    def prepare_sketch(self):
-        """The board's working sketch: in the open project's folder, or the app data folder."""
+    def sketches_root(self):
         project = getattr(self.library, "project", None)
         if project:
-            folder = project.sketch_folder(self.board)
-        else:
-            folder = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PID Payloads" / "sketches" / self.board
+            return project.sketch_folder("").resolve()
+        return (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PID Payloads" / "sketches").resolve()
+
+    def prepare_sketch(self):
+        """The active board's working sketch."""
+        folder = self.sketches_root() / self.board
         folder.mkdir(parents=True, exist_ok=True)
         self.sketch = folder / "Robot.ino"
         if not self.sketch.exists():
@@ -221,11 +365,102 @@ class EditorPane(ttk.Frame):
                                     (ROOT / "examples/RangeControl/RangeControl.ino").read_bytes())
         return self.sketch
 
+    def refresh_files(self):
+        root = self.sketches_root()
+        folders = {
+            path.name: path for path in root.iterdir()
+            if path.is_dir() and not path.is_symlink() and not path.name.startswith(".")
+        } if root.is_dir() else {}
+        if self.board:
+            folders.setdefault(self.board, root / self.board)
+        self.files.delete(*self.files.get_children())
+        self.file_paths.clear()
+        for board, folder in sorted(folders.items()):
+            title = CATALOG.get(board, {}).get("name", board)
+            if board == self.board:
+                title += " (active)"
+            node = self.files.insert("", "end", text=title, open=True)
+            parents = {folder: node}
+            for path in sorted(folder.rglob("*")):
+                if path.is_symlink() or path.parent not in parents or path.name.startswith("."):
+                    continue
+                parent = parents[path.parent]
+                if path.is_dir():
+                    parents[path] = self.files.insert(parent, "end", text=path.name)
+                elif path.is_file() and path.suffix.lower() in SOURCE_SUFFIXES:
+                    item = self.files.insert(parent, "end", text=path.name)
+                    self.file_paths[item] = path
+                    if path == self.open_file:
+                        self.files.selection_set(item)
+                        self.files.see(item)
+
+    def select_file(self, _event):
+        path = next((self.file_paths.get(item) for item in self.files.selection()), None)
+        if path is None or path == self.open_file or not self.save_sketch():
+            return
+        try:
+            self.load_sketch(path)
+        except (OSError, UnicodeError) as err:
+            self.note.set(f"Couldn't open {path.name}: {err}")
+
+    def highlight(self):
+        text = self.buffer.get("1.0", "end-1c")
+        for token in TOKEN_COLORS:
+            self.buffer.tag_remove(token, "1.0", "end")
+        spans = {token: [] for token in TOKEN_COLORS}
+        for match in ARDUINO_TOKENS.finditer(text):
+            spans[match.lastgroup].extend(
+                (f"1.0+{match.start()}c", f"1.0+{match.end()}c")
+            )
+        for token, indices in spans.items():
+            if indices:
+                self.buffer.tag_add(token, *indices)
+
+    def buffer_changed(self, _event):
+        if self.buffer.edit_modified():
+            self.dirty = True
+            self.buffer.edit_modified(False)
+            self.highlight()
+
+    def load_sketch(self, path):
+        text = path.read_text(encoding="utf-8")
+        self.buffer.configure(state="normal")
+        self.buffer.delete("1.0", "end")
+        self.buffer.insert("1.0", text)
+        self.buffer.edit_reset()
+        self.buffer.edit_modified(False)
+        self.open_file = path
+        self.dirty = False
+        self.highlight()
+        self.save.configure(state="normal")
+        self.note.set(f"Editing {path.name}  ·  ⌘S to save")
+        self.buffer.focus_set()
+
+    def save_sketch(self):
+        if self.buffer is None or not (self.dirty or self.buffer.edit_modified()):
+            return True
+        try:
+            with tempfile.TemporaryDirectory(dir=self.open_file.parent, prefix=".pid-save-") as folder:
+                path = Path(folder) / self.open_file.name
+                path.write_text(self.buffer.get("1.0", "end-1c"), encoding="utf-8")
+                path.replace(self.open_file)
+        except OSError as err:
+            self.note.set(f"Couldn't save sketch: {err}")
+            return False
+        self.buffer.edit_modified(False)
+        self.dirty = False
+        self.note.set(f"Saved {self.open_file.name}")
+        return True
+
+    def ide_shortcut(self, action):
+        if self.master.select() == str(self):
+            action()
+            return "break"
+        return None
+
     def open_external(self):
-        """macOS/Linux: open the sketch in a normal VS Code window."""
-        code = shutil.which("code") or next((str(p) for p in (
-            Path("/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"),
-            Path.home() / "Applications/Visual Studio Code.app/Contents/Resources/app/bin/code") if p.exists()), None)
+        """Open the sketch in a separate VS Code window on Linux."""
+        code = shutil.which("code")
         if not code:
             self.note.set(f"Install VS Code (with its 'code' command) to edit the sketch, or edit {self.sketch} in any editor.")
             self.refresh()
@@ -235,7 +470,7 @@ class EditorPane(ttk.Frame):
         except OSError as err:
             self.note.set(str(err))
         else:
-            self.note.set(f"VS Code opened in its own window (embedding needs Windows). Save, then Run in Simulation.  ·  {self.sketch}")
+            self.note.set(f"VS Code opened in its own window. Save, then Run in Simulation.  ·  {self.sketch}")
         self.refresh()
 
     def launch(self):
@@ -243,16 +478,18 @@ class EditorPane(ttk.Frame):
             return
         self.attempted = True
         try:
+            if self.buffer is not None:
+                path = self.prepare_sketch()
+                if self.open_file is None:
+                    self.load_sketch(path)
+                self.refresh_files()
+                return
             if os.name != "nt":
                 self.prepare_sketch()
                 self.open_external()
                 return
             exe = code_executable()
             self.prepare_sketch()
-            if os.name != "nt":
-                # Embedding VS Code needs Windows; elsewhere open it in its own window.
-                self.open_external()
-                return
             profile = tempfile.mkdtemp(prefix="pid-vscode-")
             user = Path(profile) / "User"
             user.mkdir()
@@ -338,8 +575,17 @@ class EditorPane(ttk.Frame):
         if not store.picks().get("sensor"):
             self.note.set("Add the range sensor to your assembly before testing.")
             return
+        if not self.save_sketch():
+            return
         try:
-            sketch = (self.sketch or self.prepare_sketch()).read_bytes()
+            path = self.sketch or self.prepare_sketch()
+            sketch = path.read_bytes()
+            companions = {
+                source.relative_to(path.parent): source.read_bytes()
+                for source in path.parent.rglob("*")
+                if source != path and not source.is_symlink() and source.is_file()
+                and source.suffix.lower() in SOURCE_SUFFIXES
+            }
             fqbn = json.loads(store.asset(self.board, "model")[1])["fqbn"]
         except (ValueError, OSError, KeyError, TypeError) as err:
             self.note.set(str(err))
@@ -349,7 +595,7 @@ class EditorPane(ttk.Frame):
             self.note.set(simulation.info.get())
             return
         if self.library.project:
-            worker, args = compile_sketch, (sketch, fqbn, cli, self.events)
+            worker, args = compile_sketch, (sketch, fqbn, cli, self.events, companions)
         else:
             temp = tempfile.TemporaryDirectory(prefix="pid-test-")
             try:
@@ -361,7 +607,7 @@ class EditorPane(ttk.Frame):
                 temp.cleanup()
                 self.note.set(str(err))
                 return
-            worker, args = simulate, (temp, robot, sketch, self.board, fqbn, cli, self.events)
+            worker, args = simulate, (temp, robot, sketch, self.board, fqbn, cli, self.events, companions)
         self.busy = True
         self.refresh()
         self.note.set("Compiling saved sketch for " + fqbn)
