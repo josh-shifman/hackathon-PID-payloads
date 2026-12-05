@@ -2,6 +2,7 @@
 
 import ctypes
 from ctypes import wintypes
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -82,10 +83,10 @@ def configure_display():
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 
-def simulate(database, sketch, board, fqbn, cli, events):
+def simulate(temp, robot, sketch, board, fqbn, cli, events):
     try:
-        with tempfile.TemporaryDirectory(prefix="pid-test-") as temp:
-            folder = Path(temp)
+        with temp as directory:
+            folder = Path(directory)
             source = folder / "Robot" / "Robot.ino"
             source.parent.mkdir()
             source.write_bytes(sketch)
@@ -95,12 +96,12 @@ def simulate(database, sketch, board, fqbn, cli, events):
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if result.returncode:
                 raise ValueError((result.stderr or result.stdout).strip())
-            store = Workspace(database)
+            store = Workspace(folder / "workspace.sqlite3")
             try:
                 store.attach(board, "source", source)
                 store.attach(board, "firmware", folder / "build/Robot.ino.hex")
                 bundle = folder / "robot.zip"
-                store.export(bundle)
+                store.export(bundle, robot=robot)
             finally:
                 store.db.close()
             project = folder / "project"
@@ -114,8 +115,6 @@ def simulate(database, sketch, board, fqbn, cli, events):
         events.put(("done", "Simulation closed"))
     except Exception as err:
         events.put(("error", str(err)))
-    finally:
-        database.unlink(missing_ok=True)
 
 
 class EditorPane(ttk.Frame):
@@ -144,7 +143,12 @@ class EditorPane(ttk.Frame):
         self.host.pack(fill="both", expand=True)
         self.host.bind("<Map>", lambda _: self.after_idle(self.activate))
         self.host.bind("<Configure>", self.resize)
-        self.after(200, self.poll)
+        self.poll_timer = self.after(200, self.poll)
+
+    def destroy(self):
+        self.after_cancel(self.poll_timer)
+        self.close()
+        super().destroy()
 
     def refresh(self):
         board = self.library.store.picks().get("board")
@@ -254,34 +258,37 @@ class EditorPane(ttk.Frame):
                 messagebox.showerror("Firmware test failed", message, parent=self)
             else:
                 self.note.set(message)
-        self.after(200, self.poll)
+        self.poll_timer = self.after(200, self.poll)
 
     def test(self):
         cli = shutil.which("arduino-cli")
         store = self.library.store
+        simulation = self.library.simulation
         if not cli:
             self.note.set("Install Arduino CLI and the arduino:avr core to compile the sketch.")
             return
         if not store.picks().get("sensor"):
             self.note.set("Add the range sensor to your assembly before testing.")
             return
-        if not self.library.save_bindings():
+        if not self.library.save_bindings() or not simulation.prepare_robot(select_tab=False):
+            self.note.set(simulation.info.get())
             return
+        temp = None
         try:
             sketch = self.sketch.read_bytes()
             fqbn = json.loads(store.asset(self.board, "model")[1])["fqbn"]
-            with tempfile.NamedTemporaryFile(suffix=".sqlite3", delete=False) as file:
-                database = Path(file.name)
-            snapshot = sqlite3.connect(database)
-            try:
+            temp = tempfile.TemporaryDirectory(prefix="pid-test-")
+            folder = Path(temp.name)
+            robot = simulation.doc.snapshot(folder / "scene") if simulation.doc else None
+            with closing(sqlite3.connect(folder / "workspace.sqlite3")) as snapshot:
                 store.db.backup(snapshot)
-            finally:
-                snapshot.close()
-        except (ValueError, OSError, sqlite3.Error) as err:
+            threading.Thread(target=simulate, daemon=True,
+                             args=(temp, robot, sketch, self.board, fqbn, cli, self.events)).start()
+        except (ValueError, OSError, sqlite3.Error, RuntimeError) as err:
+            if temp:
+                temp.cleanup()
             self.note.set(str(err))
             return
         self.busy = True
         self.refresh()
         self.note.set("Compiling saved sketch for " + fqbn)
-        threading.Thread(target=simulate, daemon=True,
-                         args=(database, sketch, self.board, fqbn, cli, self.events)).start()
