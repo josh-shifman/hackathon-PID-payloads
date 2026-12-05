@@ -24,7 +24,7 @@ from sqlalchemy import func, or_
 from sqlmodel import Session, col, delete, select
 
 from app.assembly import ROBOT_CAR_PARTS, robot_car
-from app.db import get_session, init_db
+from app.db import DATA_DIR, get_session, init_db
 from app.images import MEDIA_DIR, ImageFetchError, save_image
 from app.modelcheck import ModelError, check_model, part_scene, scene_from_spec
 from app.models import Part, PartIn, PartOut, PriceRange, Profile, ProfileIn, ProfileOut, Review, ReviewIn, ReviewOut
@@ -33,7 +33,7 @@ from app.profiles import default_profile, sliders
 from app.seed import seed
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
-FILES_DIR = Path(__file__).resolve().parents[1] / "data" / "files"
+FILES_DIR = DATA_DIR / "files"
 MAX_MODEL = 2 * 1024 * 1024
 MAX_PICTURE = 8 * 1024 * 1024
 MAX_STEP = 25 * 1024 * 1024

@@ -6,7 +6,10 @@ from pathlib import Path
 from sqlalchemy import inspect, text
 from sqlmodel import Session, SQLModel, create_engine
 
-DEFAULT_DB = Path(__file__).resolve().parents[1] / "data" / "catalogue.db"
+DATA_DIR = Path(
+    os.environ.get("CATALOGUE_DATA_DIR", Path(__file__).resolve().parents[1] / "data")
+).expanduser().resolve()
+DEFAULT_DB = DATA_DIR / "catalogue.db"
 DATABASE_URL = os.environ.get("CATALOGUE_DB_URL", f"sqlite:///{DEFAULT_DB}")
 
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})

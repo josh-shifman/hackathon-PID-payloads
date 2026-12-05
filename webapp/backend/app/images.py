@@ -16,12 +16,13 @@ import json
 import re
 import socket
 import urllib.request
-from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from PIL import Image
 
-MEDIA_DIR = Path(__file__).resolve().parents[1] / "data" / "media"
+from app.db import DATA_DIR
+
+MEDIA_DIR = DATA_DIR / "media"
 MAX_PAGE_BYTES = 3_000_000
 MAX_IMAGE_BYTES = 8_000_000
 MAX_SIDE = 900

@@ -32,7 +32,7 @@ def test_filter_and_search(client):
 
 def test_website_is_served(client):
     res = client.get("/")
-    assert res.status_code == 200 and "PID Payloads" in res.text
+    assert res.status_code == 200 and "Actuate" in res.text
     assert client.get("/app.js").status_code == 200
 
 
