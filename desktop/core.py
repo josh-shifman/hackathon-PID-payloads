@@ -225,7 +225,7 @@ class Workspace:
                 (json.dumps(values),),
             )
 
-    def export(self, destination, target=None, *, include_runner=True):
+    def export(self, destination, target=None, *, include_runner=True, robot=None):
         target = target or self.scene_target()
         if target not in {"bench", "so101"}:
             raise ValueError("Unknown export scene.")
@@ -244,7 +244,7 @@ class Workspace:
                 )
             manifest = {
                 "schema_version": 1,
-                "scene": target,
+                "scene": robot.source.stem if robot else target,
                 "engine": {
                     "cpu": "avr8js@0.21.1",
                     "sensor": "PICSimLab HC-SR04 @ cbc638a5",
@@ -283,7 +283,14 @@ class Workspace:
                             "path": member,
                             "sha256": hashlib.sha256(body).hexdigest(),
                         }
-                add_project(bundle, manifest, fragment, target, include_runner=include_runner)
+                add_project(
+                    bundle,
+                    manifest,
+                    fragment,
+                    target,
+                    include_runner=include_runner,
+                    robot=robot,
+                )
                 bundle.writestr("manifest.json", json.dumps(manifest, indent=2))
         with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as tmp:
             temp = Path(tmp.name)

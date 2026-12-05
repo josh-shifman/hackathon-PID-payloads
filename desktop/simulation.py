@@ -1,6 +1,9 @@
 """MuJoCo software viewport inside the desktop notebook. No external viewer window."""
 
+import json
 import math
+import subprocess
+import sys
 import tempfile
 import time
 import tkinter as tk
@@ -8,94 +11,649 @@ import zipfile
 from contextlib import ExitStack
 from pathlib import Path
 from tkinter import filedialog, ttk
+from xml.etree import ElementTree as ET
 
 from bridge import RobotBridge, read_project
+from core import CATALOG, ROOT
+from robot_document import SAMPLE, SAMPLE_KEY, RobotDocument
 from runtime.run_sim import UnoRuntime, move_target
+from theme import ACCENT, BG, LINE, MUTED, button, frame, label, scroll_panel
 
 
 class SimulationPanel(ttk.Frame):
-    def __init__(self, parent, store, save_bindings):
-        super().__init__(parent, padding=8)
-        self.store = store
-        self.save_bindings = save_bindings
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.app, self.store, self.save_bindings = app, app.store, app.save_bindings
         self.resources = ExitStack()
         self.model = self.renderer = self.bridge = self.runtime = None
-        self.scene = None
-        self.timer = None
+        self.scene = self.doc = self.timer = self.drag = None
         self.playing = False
-        self.drag = None
-        self.info = tk.StringVar(
-            value="Open a robot XML or run the assembly selected in the library."
-        )
+        self.native = self.native_timer = self.native_folder = None
+        self.mounts = {}
+        self.placing = None
+        self.resize_job = None
+        self.range_id = None
+        self.camera_id = -1
+        self.info = tk.StringVar(value="Import a robot to begin.")
         self.stats = tk.StringVar()
-        self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(1, weight=1)
-
-        toolbar = ttk.Frame(self)
-        toolbar.grid(row=0, column=0, sticky="ew", pady=(0, 5))
-        ttk.Button(toolbar, text="Open robot XML…", command=self.choose_xml).pack(
-            side="left"
+        self.title = tk.StringVar(value="Simulation")
+        self.summary = tk.StringVar()
+        self.body = tk.StringVar()
+        self.pose = [tk.StringVar(value="0") for _ in range(5)]
+        self.editor_kind = "sensor"
+        self.pending_kind = None
+        self.host = frame(self, BG)
+        self.host.pack(side="left", fill="both", expand=True, padx=(0, 9))
+        heads = frame(self.host, BG)
+        heads.pack(fill="x", pady=(0, 8))
+        label(heads, "", 18, bold=True, textvariable=self.title).pack(side="left")
+        button(heads, "Import robot…", self.choose_xml, True).pack(side="right")
+        self.canvas_shell = frame(self.host, "#151a1c")
+        self.canvas_shell.pack(fill="both", expand=True)
+        self.screen = tk.Label(
+            self.canvas_shell,
+            bg="#161c1d",
+            fg=MUTED,
+            text="Open a robot to inspect its geometry.",
+            width=1,
+            height=1,
         )
-        ttk.Button(toolbar, text="Run library preset", command=self.run_preset).pack(
-            side="left", padx=4
-        )
-        self.attach = ttk.Button(
-            toolbar, text="Run assembly on robot", command=self.run_on_robot
-        )
-        self.attach.pack(side="left")
-        self.attach.state(["disabled"])
-        self.screen = tk.Label(self, bg="#162c2b", fg="#cedbd5", text="MuJoCo viewport")
-        self.screen.grid(row=1, column=0, sticky="nsew")
+        self.screen.pack(fill="both", expand=True)
         self.screen.bind("<ButtonPress-1>", self.start_drag)
         self.screen.bind("<B1-Motion>", self.orbit)
         self.screen.bind("<MouseWheel>", self.zoom)
-
-        controls = ttk.Frame(self)
-        controls.grid(row=2, column=0, sticky="ew", pady=6)
-        self.play = ttk.Button(controls, text="Play", command=self.toggle)
+        self.screen.bind("<Configure>", self.resize_view)
+        toolbar = frame(self.host, BG)
+        toolbar.pack(fill="x", pady=(7, 0))
+        self.play = button(toolbar, "Play", self.toggle)
         self.play.pack(side="left")
         self.play.state(["disabled"])
-        self.targets = []
-        for text, metres in (("Target 10 cm", 0.10), ("Target 47 cm", 0.47)):
-            button = ttk.Button(
-                controls, text=text, command=lambda m=metres: self.set_target(m)
-            )
-            button.pack(side="left", padx=(4, 0))
-            button.state(["disabled"])
-            self.targets.append(button)
-        self.drive = ttk.Frame(self)
-        self.drive.grid(row=3, column=0, sticky="ew")
+        button(toolbar, "Step", self.single_step).pack(side="left", padx=3)
+        button(toolbar, "Reset", self.reset).pack(side="left")
+        self.native_button = button(toolbar, "MuJoCo controls", self.toggle_native)
+        self.native_button.pack(side="right")
+        button(toolbar, "Camera", self.switch_camera).pack(side="right", padx=4)
+        self.editor_buttons = [
+            b for b in toolbar.winfo_children() if b != self.native_button
+        ]
+        self.drive = frame(self.host, BG)
         self.actuator = ttk.Combobox(self.drive, state="readonly", width=16)
         self.actuator.pack(side="left")
         self.actuator.bind("<<ComboboxSelected>>", lambda _: self.select_actuator())
         self.slider = ttk.Scale(self.drive, command=self.set_control)
         self.slider.pack(side="left", fill="x", expand=True, padx=6)
-        self.drive.grid_remove()
-        ttk.Label(self, textvariable=self.stats).grid(row=4, column=0, sticky="w")
-        ttk.Label(self, textvariable=self.info, wraplength=500).grid(
-            row=5, column=0, sticky="w"
+        label(self.host, "", 10, ACCENT, textvariable=self.stats).pack(
+            anchor="w", pady=(6, 0)
         )
+        label(self.host, "", 9, MUTED, textvariable=self.info, wraplength=650).pack(
+            anchor="w"
+        )
+        self.inspector, self.inside = scroll_panel(self)
+        self.inspector.configure(width=306)
+        self.inspector.pack(side="right", fill="y")
+        self.inspector.pack_propagate(False)
+        q = self.inside
+        label(q, "Assembly", 17, bold=True).pack(anchor="w")
+        label(q, "", 10, MUTED, textvariable=self.summary, wraplength=252).pack(
+            anchor="w", pady=(3, 8)
+        )
+        button(q, "+  Add component", app.show_library).pack(fill="x")
+        self.mode = tk.StringVar(value="Sensor mount")
+        mode = ttk.Combobox(
+            q,
+            state="readonly",
+            textvariable=self.mode,
+            values=("Sensor mount", "Camera mount", "Controller wiring"),
+        )
+        mode.pack(fill="x", pady=(18, 7))
+        mode.bind(
+            "<<ComboboxSelected>>",
+            lambda _: self.edit_component(
+                {
+                    "Sensor mount": "sensor",
+                    "Camera mount": "camera",
+                    "Controller wiring": "board",
+                }[self.mode.get()]
+            ),
+        )
+        self.mount_frame = frame(q)
+        self.wiring = frame(q)
+        self.mount_hint = label(self.mount_frame, "", 9, MUTED, wraplength=248)
+        self.mount_hint.pack(anchor="w", pady=(0, 6))
+        label(self.mount_frame, "Parent body", color=MUTED).pack(anchor="w")
+        self.body_menu = ttk.Combobox(
+            self.mount_frame, textvariable=self.body, state="readonly"
+        )
+        self.body_menu.pack(fill="x", pady=(3, 6))
+        button(self.mount_frame, "Pick point on robot", self.arm_pick).pack(fill="x")
+        row = frame(self.mount_frame)
+        row.pack(fill="x", pady=7)
+        for i, name in enumerate(("X · m", "Y · m", "Z · m", "Yaw · °", "Pitch · °")):
+            col = i if i < 3 else i - 3
+            y = 0 if i < 3 else 2
+            label(row, name, 9, MUTED).grid(row=y, column=col, sticky="w")
+            ttk.Entry(row, width=7, textvariable=self.pose[i]).grid(
+                row=y + 1, column=col, sticky="ew", padx=(0, 3), pady=(1, 5)
+            )
+            row.columnconfigure(col, weight=1)
+        button(self.mount_frame, "Apply mount", self.apply_mount, True).pack(fill="x")
+        label(self.wiring, "Control output", color=MUTED).pack(anchor="w")
+        self.control_menu = ttk.Combobox(
+            self.wiring, textvariable=app.binding_fields["actuator"]
+        )
+        self.control_menu.pack(fill="x", pady=(2, 7))
+        for key, title in (
+            ("trigger_pin", "Trigger pin"),
+            ("echo_pin", "Echo pin"),
+            ("pwm_pin", "PWM pin"),
+            ("site", "Rangefinder site"),
+        ):
+            row = frame(self.wiring)
+            row.pack(fill="x", pady=2)
+            label(row, title, 10, MUTED).pack(side="left")
+            ttk.Entry(row, textvariable=app.binding_fields[key], width=14).pack(
+                side="right"
+            )
+        button(self.wiring, "Save wiring", self.save_wiring).pack(fill="x", pady=5)
+        self.mount_hint.configure(text="Choose a component to mount it on the robot.")
+        self.actions = frame(q)
+        self.actions.pack(fill="x", pady=(14, 0))
+        frame(self.actions, LINE, height=1).pack(fill="x", pady=(0, 10))
+        button(self.actions, "Run firmware", self.run_on_robot, True).pack(fill="x")
+        self.target_row = frame(self.actions)
+        self.target_add = button(self.actions, "Add range test target", self.add_target)
+        self.targets = []
+        for text, m in (("Near · 10 cm", 0.10), ("Far · 47 cm", 0.47)):
+            b = button(self.target_row, text, lambda metres=m: self.set_target(metres))
+            b.pack(side="left", expand=True, fill="x")
+            self.targets.append(b)
+        button(self.actions, "Save robot scene…", self.save_scene).pack(
+            fill="x", pady=4
+        )
+        self.examples = ttk.Combobox(
+            self.actions,
+            state="readonly",
+            values=("Clean TurtleBot3", "SO-101 firmware demo", "Sensor bench demo"),
+        )
+        self.examples.set("Open an example…")
+        self.examples.pack(fill="x", pady=4)
+        self.examples.bind("<<ComboboxSelected>>", self.open_example)
         self.bind("<Destroy>", self.destroyed)
+
+    def startup(self, explicit):
+        row = self.store.db.execute(
+            "SELECT value FROM settings WHERE key='robot_document'"
+        ).fetchone()
+        saved = json.loads(row[0]) if row else {}
+        source = explicit or saved.get("source") or SAMPLE_KEY
+        if source == SAMPLE_KEY:
+            source = SAMPLE
+        restored = self.import_robot(
+            source, restore=None if explicit else saved.get("mounts", {})
+        )
+        if restored and (self.mounts.get("sensor") or self.store.picks().get("sensor")):
+            self.edit_component("sensor", pick=False)
+        self.update_summary()
+
+    def persist(self):
+        data = (
+            {
+                "source": SAMPLE_KEY
+                if self.doc.source == SAMPLE
+                else str(self.doc.source),
+                "mounts": self.mounts,
+            }
+            if self.doc
+            else {}
+        )
+        with self.store.db:
+            self.store.db.execute(
+                "INSERT OR REPLACE INTO settings VALUES ('robot_document',?)",
+                (json.dumps(data),),
+            )
+
+    def update_summary(self):
+        picks = self.store.picks()
+        names = []
+        for kind, part_id in picks.items():
+            if part_id in CATALOG:
+                name = CATALOG[part_id]["name"]
+                if kind == "sensor" and self.doc and kind not in self.mounts:
+                    name += " (choose mount)"
+                names.append(name)
+        if "camera" in self.mounts:
+            names.append("Inspection camera")
+        self.summary.set("  ·  ".join(names) or "No components attached")
 
     def choose_xml(self):
         name = filedialog.askopenfilename(
             parent=self,
-            title="Open a MuJoCo scene",
-            filetypes=[("MuJoCo XML", "*.xml")],
+            title="Import robot or mesh",
+            filetypes=[
+                ("Robot or mesh", "*.xml *.urdf *.stl *.obj"),
+                ("All files", "*.*"),
+            ],
         )
         if name:
-            self.load(Path(name), firmware=False)
+            self.import_robot(Path(name))
+
+    def open_example(self, _=None):
+        idx = self.examples.current()
+        self.examples.set("Open an example…")
+        if idx == 0:
+            self.import_robot(SAMPLE)
+        elif idx in (1, 2):
+            self.app.load_example("so101" if idx == 1 else "bench")
+
+    def import_robot(self, source, restore=None):
+        self.close_native()
+        try:
+            new = RobotDocument(source)
+            if restore:
+                try:
+                    new.write(
+                        restore,
+                        self.app.binding_fields["site"].get(),
+                        self.store.asset("hc-sr04", "model")[1],
+                    )
+                except Exception:
+                    new.close()
+                    raise
+        except (OSError, ValueError, RuntimeError, ImportError, KeyError) as err:
+            self.info.set(f"Import failed: {err}")
+            return False
+        old = self.doc
+        self.doc = new
+        if not self.load(new.path, False):
+            self.doc = old
+            new.close()
+            return False
+        if old:
+            old.close()
+        self.mounts = new.mounts.copy()
+        self.placing = None
+        self.screen.configure(cursor="")
+        self.body_menu["values"] = new.bodies
+        self.body.set("base" if "base" in new.bodies else next(iter(new.bodies), ""))
+        self.control_menu["values"] = self.actuator["values"]
+        if (
+            self.model.nu
+            and self.app.binding_fields["actuator"].get() not in self.actuator["values"]
+        ):
+            self.app.binding_fields["actuator"].set(self.model.actuator(0).name or "")
+        self.title.set(new.title)
+        self.update_summary()
+        self.persist()
+        if not self.store.picks():
+            self.mount_frame.pack_forget()
+            self.wiring.pack_forget()
+        self.info.set("Physics only  ·  Drag to orbit. Scroll to zoom.")
+        if self.pending_kind:
+            kind = self.pending_kind
+            self.pending_kind = None
+            self.edit_component(kind)
+        return True
+
+    def forget_document(self):
+        self.close_native()
+        if self.doc:
+            self.doc.close()
+        self.doc = None
+        self.mounts = {}
+        self.persist()
+
+    def edit_component(self, kind, pick=True):
+        self.close_native()
+        self.editor_kind = kind
+        self.placing = None
+        self.screen.configure(cursor="")
+        self.mode.set(
+            {
+                "board": "Controller wiring",
+                "sensor": "Sensor mount",
+                "camera": "Camera mount",
+            }[kind]
+        )
+        self.mount_frame.pack_forget()
+        self.wiring.pack_forget()
+        box = self.wiring if kind == "board" else self.mount_frame
+        box.pack(fill="x", before=self.actions)
+        if kind == "board":
+            self.info.set(
+                "Choose the actuator and pins. The Uno runs as a logical controller."
+            )
+            return
+        self.mount_hint.configure(
+            text="Yaw 0° points along the parent body’s +X axis. Positive pitch aims upward."
+        )
+        if not self.doc:
+            self.pending_kind = kind
+            self.info.set(
+                "Import a robot or open the clean TurtleBot example to place this component."
+            )
+            return
+        pose = self.mounts.get(kind)
+        if pose:
+            self.body.set(pose["body"])
+        for v, n in zip(
+            self.pose, [*pose["xyz"], *pose["angles"]] if pose else [0, 0, 0, 0, 0]
+        ):
+            v.set(str(n))
+        if pick:
+            self.arm_pick()
+
+    def arm_pick(self):
+        if not self.doc:
+            self.info.set("Import a robot first.")
+            return
+        self.placing = self.editor_kind
+        self.screen.configure(cursor="crosshair")
+        self.info.set(
+            "Click the robot surface, adjust the direction, then choose Apply mount."
+        )
+
+    def pick(self, event):
+        import numpy as np
+
+        w, h = self.image.width(), self.image.height()
+        x = (event.x - (self.screen.winfo_width() - w) / 2) / w
+        y = 1 - (event.y - (self.screen.winfo_height() - h) / 2) / h
+        if not (0 <= x <= 1 and 0 <= y <= 1):
+            return
+        point = np.zeros(3)
+        indexes = [np.zeros(1, dtype=np.int32) for _ in range(3)]
+        body = self.mj.mjv_select(
+            self.model,
+            self.data,
+            self.display_options,
+            w / h,
+            x,
+            y,
+            self.renderer.scene,
+            point,
+            *indexes,
+        )
+        if body <= 0 or self.model.body(body).name not in self.doc.bodies:
+            self.info.set("Click a robot body, or choose its name in Parent body.")
+            return
+        local = self.data.xmat[body].reshape(3, 3).T @ (point - self.data.xpos[body])
+        self.body.set(self.model.body(body).name)
+        for var, value in zip(self.pose, local):
+            var.set(f"{value:.5f}")
+        self.placing = None
+        self.screen.configure(cursor="")
+        self.info.set("Point selected. Set yaw and pitch, then choose Apply mount.")
+
+    def apply_document(self):
+        if not self.doc:
+            return False
+        try:
+            self.doc.write(
+                self.mounts,
+                self.app.binding_fields["site"].get(),
+                self.store.asset("hc-sr04", "model")[1],
+            )
+        except (KeyError, ValueError, RuntimeError, OSError) as err:
+            self.info.set(f"Mount could not be applied: {err}")
+            return False
+        if not self.load(self.doc.path, False):
+            return False
+        self.title.set(self.doc.title)
+        self.persist()
+        self.update_summary()
+        return True
+
+    def apply_mount(self):
+        if not self.doc:
+            self.info.set("Import a robot first.")
+            return
+        kind = self.editor_kind
+        if kind == "sensor" and self.store.picks().get("sensor") != "hc-sr04":
+            self.app.show_library("hc-sr04")
+            self.app.status.set("Choose Add to simulation to place this sensor.")
+            return
+        try:
+            values = [float(v.get()) for v in self.pose]
+        except ValueError:
+            self.info.set("Use numbers for position, yaw and pitch.")
+            return
+        old = self.mounts
+        self.mounts = {
+            **old,
+            kind: {"body": self.body.get(), "xyz": values[:3], "angles": values[3:]},
+        }
+        if not self.apply_document():
+            self.mounts = old
+            return
+        self.placing = None
+        self.screen.configure(cursor="")
+        self.info.set(
+            f"Mounted on {self.body.get()}. "
+            + (
+                "Use Camera to look through it."
+                if kind == "camera"
+                else "Add a range test target to check its direction."
+            )
+        )
+        self.app.refresh()
+
+    def remove_mount(self, kind):
+        if kind not in self.mounts:
+            return True
+        old = self.mounts
+        self.mounts = {
+            k: v
+            for k, v in old.items()
+            if k != kind and not (kind == "sensor" and k == "target")
+        }
+        if self.apply_document():
+            return True
+        self.mounts = old
+        return False
+
+    def prepare_robot(self):
+        if self.doc:
+            self.app.tabs.select(self)
+            try:
+                sensor_xml = self.store.asset("hc-sr04", "model")[1]
+                site_name = self.app.binding_fields["site"].get().strip()
+                self.doc.write(self.mounts, site_name, sensor_xml)
+                model = self.mj.MjModel.from_xml_path(str(self.doc.path))
+                name = ET.fromstring(sensor_xml).find("sensor/rangefinder").get("name")
+                sensor = model.sensor(name).id
+                if (
+                    model.sensor_type[sensor] != self.mj.mjtSensor.mjSENS_RANGEFINDER
+                    or model.sensor_objid[sensor] != model.site(site_name).id
+                    or model.sensor_dim[sensor] != 1
+                ):
+                    raise ValueError(
+                        "The selected HC-SR04 needs a scalar rangefinder on its configured site."
+                    )
+                actuator = model.actuator(
+                    self.app.binding_fields["actuator"].get().strip()
+                ).id
+                if not model.actuator_ctrllimited[actuator]:
+                    raise ValueError("Choose an actuator with a finite control range.")
+            except (KeyError, ValueError, RuntimeError, OSError) as err:
+                self.info.set(f"Check the sensor mount and controller wiring: {err}")
+                return False
+        return True
+
+    def save_wiring(self):
+        if self.save_bindings():
+            self.info.set("Controller wiring saved.")
+
+    def save_scene(self):
+        if not self.doc:
+            self.info.set("Import a robot to save an edited scene.")
+            return
+        out = filedialog.asksaveasfilename(
+            parent=self,
+            defaultextension=".zip",
+            initialfile="Robot scene.zip",
+            filetypes=[("Scene and assets", "*.zip")],
+        )
+        if out:
+            try:
+                self.doc.save_scene(out)
+                self.info.set("Saved scene.xml and referenced assets.")
+            except OSError as err:
+                self.info.set(str(err))
 
     def run_preset(self):
         if self.save_bindings():
             self.load(None, firmware=True)
 
     def run_on_robot(self):
-        if self.scene and self.save_bindings():
-            self.load(self.scene, firmware=True)
+        if not self.app.ready():
+            return
+        if self.doc and not self.prepare_robot():
+            return
+        self.load(self.doc.path if self.doc else None, firmware=True)
+
+    def single_step(self):
+        if self.model is None:
+            return
+        if self.playing:
+            self.toggle()
+        if self.runtime:
+            self.bridge.physics_tick(self.runtime.advance)
+        else:
+            self.mj.mj_step(self.model, self.data)
+        self.draw()
+        self.refresh_stats()
+
+    def reset(self):
+        if self.model is not None:
+            self.load(self.scene, firmware=self.runtime is not None)
+
+    def switch_camera(self):
+        if self.model is None:
+            return
+        self.camera_id += 1
+        if self.camera_id >= self.model.ncam:
+            self.camera_id = -1
+        self.draw()
+        self.info.set(
+            "Free camera"
+            if self.camera_id == -1
+            else "Camera: " + str(self.model.camera(self.camera_id).name)
+        )
+
+    def toggle_native(self):
+        if self.native:
+            self.close_native()
+            return
+        if self.model is None:
+            return
+        scene = self.scene or (self.active_project / "scene.xml")
+        self.native_folder = tempfile.TemporaryDirectory(prefix="pid-controls-")
+        signal = Path(self.native_folder.name) / "window"
+        self.native_host = tk.Frame(self.canvas_shell, bg=BG)
+        self.native_host.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self.native_host.update_idletasks()
+        args = [sys.executable]
+        if not getattr(sys, "frozen", False):
+            args.append(str(ROOT / "app.py"))
+        args += [
+            "--native-host",
+            str(self.native_host.winfo_id()),
+            "--signal",
+            str(signal),
+            "--scene",
+            str(scene),
+        ]
+        if self.runtime:
+            args += ["--firmware", str(self.active_project)]
+        if self.playing:
+            self.toggle()
+        try:
+            self.native = subprocess.Popen(
+                args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            )
+        except OSError as err:
+            self.native_folder.cleanup()
+            self.native_folder = None
+            self.native_host.destroy()
+            self.info.set(f"Could not open MuJoCo controls: {err}")
+            return
+        self.native_button.configure(text="Return to editor")
+        self.inspector.pack_forget()
+        for btn in self.editor_buttons:
+            btn.state(["disabled"])
+        self.drive.pack_forget()
+        self.stats.set("")
+        self.info.set("Opening the official MuJoCo controls…")
+        self.poll_native()
+
+    def poll_native(self):
+        self.native_timer = None
+        if not self.native:
+            return
+        folder = Path(self.native_folder.name)
+        if self.native.poll() is not None:
+            err = folder / "window.error"
+            msg = (
+                err.read_text("utf-8")
+                if err.exists()
+                else "Returned to the placement editor."
+            )
+            self.close_native()
+            self.info.set(msg)
+            return
+        if (folder / "window").exists():
+            self.info.set(
+                "MuJoCo controls  ·  Independent live session. Return to editor to change mounts."
+            )
+        self.native_timer = self.after(300, self.poll_native)
+
+    def close_native(self):
+        if not self.native:
+            return
+        if self.native_timer:
+            self.after_cancel(self.native_timer)
+            self.native_timer = None
+        (Path(self.native_folder.name) / "window.stop").touch()
+        try:
+            self.native.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            self.native.terminate()
+            self.native.wait(timeout=5)
+        self.native = None
+        self.native_folder.cleanup()
+        self.native_folder = None
+        self.native_host.destroy()
+        self.native_button.configure(text="MuJoCo controls")
+        self.inspector.pack(side="right", fill="y")
+        for btn in self.editor_buttons:
+            btn.state(["!disabled"])
+        if self.model.nu and not self.runtime:
+            self.drive.pack(fill="x", pady=4)
+        self.refresh_stats()
+
+    def resize_view(self, _):
+        if self.resize_job:
+            self.after_cancel(self.resize_job)
+        self.resize_job = self.after(160, self.fit_view)
+
+    def fit_view(self):
+        self.resize_job = None
+        if self.native or not self.renderer or not self.screen.winfo_ismapped():
+            return
+        width = min(1280, max(2, self.screen.winfo_width()))
+        height = min(850, max(2, self.screen.winfo_height()))
+        if (width, height) == (self.renderer.width, self.renderer.height):
+            return
+        self.model.vis.global_.offwidth = max(width, self.model.vis.global_.offwidth)
+        self.model.vis.global_.offheight = max(height, self.model.vis.global_.offheight)
+        replacement = self.mj.Renderer(self.model, height=height, width=width)
+        self.renderer.close()
+        self.renderer = replacement
+        self.draw()
 
     def load(self, path, firmware):
         # Compile and draw the new scene before replacing the currently open scene.
+        self.close_native()
         stack = ExitStack()
         try:
             import mujoco
@@ -108,9 +666,7 @@ class SimulationPanel(ttk.Frame):
                     )
                 )
                 archive = folder / "project.zip"
-                self.store.export(
-                    archive, target="bench" if path else None, include_runner=False
-                )
+                self.store.export(archive, include_runner=False, robot=self.doc)
                 with zipfile.ZipFile(archive) as bundle:
                     bundle.extractall(folder)
                 manifest, assets = read_project(folder)
@@ -122,14 +678,21 @@ class SimulationPanel(ttk.Frame):
                 model = mujoco.MjModel.from_xml_path(str(path))
                 data = mujoco.MjData(model)
             mujoco.mj_forward(model, data)
-            width = min(640, model.vis.global_.offwidth)
-            height = min(360, model.vis.global_.offheight)
-            renderer = stack.enter_context(
-                mujoco.Renderer(model, height=height, width=width)
-            )
+            width = min(1280, max(480, self.screen.winfo_width()))
+            height = min(850, max(300, self.screen.winfo_height()))
+            model.vis.global_.offwidth = max(model.vis.global_.offwidth, width)
+            model.vis.global_.offheight = max(model.vis.global_.offheight, height)
+            renderer = mujoco.Renderer(model, height=height, width=width)
+            stack.callback(renderer.close)
             camera = mujoco.MjvCamera()
             mujoco.mjv_defaultFreeCamera(model, camera)
-            renderer.update_scene(data, camera=camera)
+            if self.doc and self.doc.source.name == "scene_turtlebot3_burger.xml":
+                camera.lookat[:] = [0, 0, 0.09]
+                camera.distance = 0.59
+                camera.azimuth = 140
+                camera.elevation = -22
+            options = mujoco.MjvOption()
+            renderer.update_scene(data, camera=camera, scene_option=options)
             pixels = renderer.render()
             image = self.photo(pixels)
         except (
@@ -145,31 +708,51 @@ class SimulationPanel(ttk.Frame):
             return False
 
         self.stop_clock()
+        if self.renderer:
+            self.renderer.close()
         self.resources.close()
         self.resources = stack
         self.mj, self.model, self.data = mujoco, model, data
         self.bridge, self.runtime = bridge, runtime
         self.renderer, self.camera, self.scene = renderer, camera, path
+        self.active_project = folder if firmware else None
+        self.display_options = options
+        self.camera_id = -1
         self.image = image
         self.screen.configure(image=image, text="")
         self.play.state(["!disabled"])
-        self.attach.state(["!disabled" if path else "disabled"])
-        has_target = bool(
-            bridge
-            and "pid_echo_target" in [model.body(i).name for i in range(model.nbody)]
-        )
-        for button in self.targets:
-            button.state(["!disabled" if has_target else "disabled"])
+
+        sensor_xml = self.store.asset("hc-sr04", "model")[1]
+        sensor_name = ET.fromstring(sensor_xml).find("sensor/rangefinder").get("name")
+        try:
+            self.range_id = model.sensor(sensor_name).id
+        except KeyError:
+            self.range_id = None
+        has_target = self.range_id is not None and "pid_echo_target" in [
+            model.body(i).name for i in range(model.nbody)
+        ]
+        self.target_add.pack_forget()
+        if self.range_id is not None and not has_target and self.doc:
+            self.target_add.pack(fill="x", pady=4)
+        if has_target:
+            self.target_row.pack(fill="x", pady=4)
+        else:
+            self.target_row.pack_forget()
+        for target_button in self.targets:
+            target_button.state(["!disabled" if has_target else "disabled"])
         if model.nu and not firmware:
-            self.drive.grid()
+            self.drive.pack(fill="x", pady=4)
             self.actuator["values"] = [
                 model.actuator(i).name or f"Actuator {i}" for i in range(model.nu)
             ]
             self.actuator.current(0)
             self.select_actuator()
         else:
-            self.drive.grid_remove()
-        title = path.name if path else manifest["scene"]
+            self.drive.pack_forget()
+        title = (
+            self.doc.title if self.doc else (path.stem if path else manifest["scene"])
+        )
+        self.title.set(title)
         self.info.set(
             f"{title} · {'Uno firmware' if firmware else 'Physics only'} · Drag to orbit, scroll to zoom."
         )
@@ -187,7 +770,11 @@ class SimulationPanel(ttk.Frame):
         return tk.PhotoImage(master=self, data=ppm, format="PPM")
 
     def draw(self):
-        self.renderer.update_scene(self.data, camera=self.camera)
+        self.renderer.update_scene(
+            self.data,
+            camera=self.camera if self.camera_id < 0 else self.camera_id,
+            scene_option=self.display_options,
+        )
         self.image = self.photo(self.renderer.render())
         self.screen.configure(image=self.image)
 
@@ -228,8 +815,8 @@ class SimulationPanel(ttk.Frame):
 
     def refresh_stats(self):
         summary = f"Time {self.data.time:.2f} s"
-        if self.bridge:
-            metres = self.bridge.distance()
+        if self.range_id is not None:
+            metres = float(self.data.sensordata[self.model.sensor_adr[self.range_id]])
             reading = f"{100 * metres:.1f} cm" if metres >= 0 else "no return"
             summary += f"     Range {reading}"
             if hasattr(self.runtime, "last"):
@@ -256,12 +843,44 @@ class SimulationPanel(ttk.Frame):
             self.data.ctrl[idx] = float(value)
 
     def set_target(self, distance):
-        move_target(self.bridge, distance)
+        if self.range_id is None:
+            return
+        if self.bridge:
+            move_target(self.bridge, distance)
+        else:
+            body = self.model.body("pid_echo_target").id
+            mocap = self.model.body_mocapid[body]
+            if mocap < 0:
+                return
+            site = self.model.sensor_objid[self.range_id]
+            axis = self.data.site_xmat[site].reshape(3, 3)[:, 2]
+            self.data.mocap_pos[mocap] = self.data.site_xpos[site] + axis * (
+                distance + 0.04
+            )
         self.mj.mj_forward(self.model, self.data)
         self.draw()
         self.refresh_stats()
 
+    def add_target(self):
+        if self.range_id is None or not self.doc:
+            return
+        site = self.model.sensor_objid[self.range_id]
+        axis = self.data.site_xmat[site].reshape(3, 3)[:, 2]
+        pos = (self.data.site_xpos[site] + 0.51 * axis).tolist()
+        previous = self.mounts
+        self.mounts = {**previous, "target": {"world": pos}}
+        if not self.apply_document():
+            self.mounts = previous
+            return
+        self.info.set(
+            "Test target added. Use Near and Far to compare the sensor readings."
+        )
+
     def start_drag(self, event):
+        if self.placing:
+            self.pick(event)
+            self.drag = None
+            return
         self.drag = (event.x, event.y)
 
     def orbit(self, event):
@@ -287,5 +906,12 @@ class SimulationPanel(ttk.Frame):
 
     def destroyed(self, event):
         if event.widget == self:
+            self.close_native()
             self.stop_clock()
+            if self.resize_job:
+                self.after_cancel(self.resize_job)
+            if self.renderer:
+                self.renderer.close()
             self.resources.close()
+            if self.doc:
+                self.doc.close()

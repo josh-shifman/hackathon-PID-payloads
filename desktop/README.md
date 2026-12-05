@@ -1,39 +1,33 @@
-# PID Payloads component library
+# PID Payloads robotics workspace
 
-Launch **PID Component Library.exe** or double-click **Launch Component Library.cmd** in the checkout (Python 3.10+ with Tk). Choose **Load SO-101 example**, confirm, and click **Export MuJoCo project**. Extract the entire ZIP. **Run simulation.cmd** opens the native MuJoCo viewer and executes the selected Uno firmware. **scene.xml** also opens directly in the stock MuJoCo viewer for geometry and physics inspection.
+Open **PID Component Library.exe** on Windows. From the checkout, double-click **Launch Component Library.cmd**. The desktop has **Simulation** and **Component library** tabs. On first launch the simulation opens a stock TurtleBot3 Burger with no library hardware attached.
 
-## Simulate inside the app
+## Build a robot assembly
 
-Open the **Simulation** tab. **Open robot XML** loads a local MuJoCo scene with its existing mesh paths. Press **Play**, select an actuator and drag its control slider to test the unmodified robot. Drag the viewport to orbit and scroll to zoom.
+1. In **Simulation**, choose **Import robot…**. For the supplied TurtleBot3 example, extract the entire stock archive, keep its XML files and `assets` folder together and choose `scene_turtlebot3_burger.xml`. Or choose **Open an example… → Clean TurtleBot3**. MJCF and URDF imports can include a mechanism and its assets. A standalone STL or OBJ becomes a fixed body named `chassis`. Its coordinates are interpreted in metres.
+2. Choose **+ Add component → HC-SR04 → Add to simulation**. Click the mounting point on the robot or select a **Parent body** and enter X, Y and Z in metres. Yaw rotates about the parent’s vertical axis. Zero yaw and pitch aim along its +X axis. Click **Apply mount**. For a repeatable TurtleBot front mount use `base`, position `0.09, 0, 0.10`, yaw `0` and pitch `0`.
+3. Choose **Add range test target**. The range readout appears below the viewport. Pick **Near** and **Far** to move the target to 10 or 47 cm along the current sensor ray. Another obstacle can return a closer measurement.
+4. Optionally add an **Inspection camera** through the library, position it on a link and apply its mount. Click **Camera** to cycle through available views. The camera follows that body as it moves.
+5. For firmware, select **Arduino Uno R3** in the library. Choose **Use example firmware** or attach your sketch and its compiled Uno application HEX. In Arduino IDE choose **Arduino Uno → Sketch → Export Compiled Binary**. Attach the .ino first and then the HEX without the bootloader. Replacing a sketch clears the previous binary.
+6. Choose **Add to simulation** on the Uno. In **Controller wiring**, select a named actuator with a finite control range and set the trigger, echo and PWM pins. The example uses D7, D8 and D9. Choose **Save wiring → Run firmware**. The Uno is an emulated controller, so it needs wiring only. Its single PWM output maps from 0–100% across the actuator’s full control range. On the stock TurtleBot either wheel may be bound. Independent two-wheel firmware control needs a second output adapter.
 
-**Run library preset** loads the current assembly, compiled firmware and bench or SO-101 scene. **Run assembly on robot** instead uses the XML you opened in this tab. For this mode the custom scene needs the sensor and actuator configured under **Robot bindings**, just as for the exported runner. Rerun after editing bindings or attaching firmware. Running starts at time zero. **Pause** freezes the current simulation. With an example target, choose **Target 10 cm** or **Target 47 cm** and watch the reading and PWM change. Switching away from the tab suspends advancement until the tab is visible again.
+## Simulation and export
 
-The packaged Windows application includes the required runtime. For source launches install MuJoCo (tested with 4.1.0) in the Python environment running the app, and have Node on PATH for firmware mode. The launcher uses the repository's .venv if it has MuJoCo. An optional **--scene path/to/scene.xml** argument opens directly in the embedded viewer.
+**Play**, **Step**, **Reset** and the actuator slider operate on the editor preview. Drag to orbit and scroll to zoom. **MuJoCo controls** opens the official MuJoCo viewer in the Simulation tab on Windows, with both native panels, including File, Physics, Rendering, Joint and Control. It starts its own live session from the assembled scene. **Return to editor** resumes the placement workspace. Runtime poses and viewer changes are local to that inspection session.
 
-## What to try
+**Save robot scene…** produces a portable ZIP containing `scene.xml` and its referenced assets, including any mounted rangefinder, camera and test target. It works without firmware. Extract the whole archive to open it in stock MuJoCo.
 
-Press **N** in the running firmware viewer to put the orange target 10 cm along the sensor ray. Press **F** for 47 cm. The bundled Arduino sketch measures the virtual HC-SR04 echo and changes its PWM command at 20 cm. On the SO-101 preset, this changes the gripper position. The bench preset uses a linear probe. Targets are placed relative to the ray at the time of the keypress.
+**Export project…** also includes the selected parts, board profile, firmware, manifest, bridge, emulator and runner. Extract the ZIP and double-click **Run simulation.cmd**. The packaged Windows release includes **MuJoCo Runner.exe**. In its viewer, **N** and **F** reposition the test target where one exists. Open **SO-101 firmware demo** or **Sensor bench demo** to try a pre-wired project.
 
-## Bring your own firmware
+The local workspace saves the last imported path, confirmed mounts, component attachments and bindings in `%LOCALAPPDATA%\PID Payloads\library.sqlite3`. Keep the source robot and its assets together when reopening the workspace. Saving the scene or exporting the project creates an independent, portable copy.
 
-1. Add an Arduino Uno R3 and HC-SR04 to the assembly. **Models & firmware** shows their included profiles and offers replacement imports. The Uno takes a compatible JSON configuration, and the sensor takes a single site-mounted MJCF rangefinder fragment.
-2. Build with **Arduino Uno** selected in Arduino IDE. Choose **Sketch → Export Compiled Binary**. In the desktop app attach optional .ino source first and then the application .hex without the bootloader. Editing the attached source clears its previous binary. Source filenames and checksums travel with the export.
-3. Under **Robot bindings**, select **SO-101 arm** or **Sensor bench**. Specify distinct trigger, echo and PWM pins matching your sketch. The starter uses D7, D8 and D9. For the SO-101, choose one of its position actuators. The default drives the gripper. Duty zero commands its lower position limit.
-4. Export again after changing a component or firmware. Model files and imported firmware persist in %LOCALAPPDATA%\PID Payloads\library.sqlite3.
+## Development
 
-## Handoff to the simulator team
+* `app.py` and `theme.py` provide the window and catalog. `simulation.py` handles placement and simulation. `native_controls.py` hosts the official viewer.
+* `robot_document.py` normalizes MJCF and URDF through MuJoCo, stages referenced assets, and compiles every mount change before saving. Mounts use body-local coordinates.
+* `core.py` holds the SQLite library and binding validation. Teammates can replace this layer while preserving the workspace interface. `project_export.py` writes the scene and runtime bundle.
+* `bridge.py` binds a MuJoCo rangefinder to the selected actuator. `runtime/mcu.cjs` executes AVR instructions and virtual GPIO through AVR8js. The upstream PICSimLab HC-SR04 implementation runs as WebAssembly against the simulated distance. The distance comes from a single ray. Physical calibration, acoustic reflections and additional MCU peripherals require further modeling.
 
-Each export includes scene.xml, relative robot meshes where applicable, pid_range.xml, the versioned assembly manifest, board profile, selected firmware, local runner, source revisions and licenses. The Windows binary release also includes a standalone MuJoCo Runner.exe. Double-click Run simulation.cmd or run it with --headless --seconds 0.5 for telemetry. Source-only exports use Python with mujoco and Node.js on PATH. The simulation vendors AVR8js and the compiled sensor, so npm install is unnecessary.
+For source launches use Python with Tk, MuJoCo 4.1 and Node.js on PATH. Run `python -m unittest discover -s desktop -v` from the repository root. An optional `--scene path/to/scene.xml` argument opens a specific robot. Add `--controls` to open it directly in the full MuJoCo pane.
 
-To connect a different robot, create a site whose local +Z points along the measurement direction, add the exported pid_range.xml include, and configure an existing finite-range actuator. Pass --scene PATH to the runner. The default exported scenes already contain the site, hardware mount, rangefinder and actuator. All SO-101 meshes and relative file paths travel with the export.
-
-## Implementation and verification
-
-* core.py stores components and bindings. project_export.py generates scene XML and packages assets. The UI uses these APIs without importing MuJoCo.
-* bridge.py samples the mounted rangefinder and advances physics. runtime/run_sim.py keeps the emulator process alive and updates the viewer. runtime/mcu.cjs executes actual AVR instructions, three hardware timers and digital GPIO at the virtual Uno clock rate.
-* The sensor is the upstream PICSimLab HC-SR04 Process method compiled to WebAssembly. A host adapter replaces PICSimLab’s distance slider with the MuJoCo measurement. Its source, rebuild script and license ship with the app. The simulation approximates acoustics with one ray and has no physical calibration.
-* Only the wired digital sensor and PWM actuator path is supported. Sketches relying on serial, I²C, ADC, extra peripherals or other boards require adapters.
-
-Run python -m unittest discover -s desktop -v from the repository root. The integration test runs the compiled sketch under AVR8js on the bench and the SO-101, changes target distance, and checks PWM, joint movement, echo counts and elapsed MCU cycles. Install Python MuJoCo and Node for those checks.
-
-[AVR8js source](https://github.com/wokwi/avr8js) · [PICSimLab sensor source](https://github.com/lcgamboa/picsimlab/blob/cbc638a5f92a3e22282e077288222c6464e6a06f/src/parts/input_hcsr04.cc) · [SO-101 source model](https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/robotstudio_so101) · [Arduino IDE](https://www.arduino.cc/en/software/)
+[ROBOTIS TurtleBot3 model](https://github.com/ROBOTIS-GIT/robotis_mujoco_menagerie/tree/d8344c0dbe7a00208d0301111523dde65efc174a/robotis_tb3) · [MuJoCo viewer](https://mujoco.readthedocs.io/en/stable/programming/samples.html#simulate) · [AVR8js](https://github.com/wokwi/avr8js) · [PICSimLab sensor](https://github.com/lcgamboa/picsimlab/blob/cbc638a5f92a3e22282e077288222c6464e6a06f/src/parts/input_hcsr04.cc) · [SO-101 model](https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/robotstudio_so101)
