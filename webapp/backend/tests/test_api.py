@@ -1,10 +1,10 @@
 NEW_PART = {
-    "id": "tcrt5000",
+    "id": "vl53l0x",
     "kind": "sensor",
-    "name": "TCRT5000",
-    "subtitle": "IR line sensor",
-    "specs": {"Range": "0.2–15 mm"},
-    "vendors": [{"name": "Example shop", "url": "https://example.com/tcrt5000", "price": 2.5, "currency": "AUD"}],
+    "name": "VL53L0X",
+    "subtitle": "Laser time-of-flight distance sensor",
+    "specs": {"Range": "up to 2 m"},
+    "vendors": [{"name": "Example shop", "url": "https://example.com/vl53l0x", "price": 2.5, "currency": "AUD"}],
 }
 
 
@@ -18,9 +18,22 @@ def test_catalogue_is_seeded_from_desktop_catalog(client):
     assert {"uno-r3", "hc-sr04"} <= ids
 
 
+def test_dummy_parts_are_seeded_with_prices(client):
+    parts = {p["id"]: p for p in client.get("/api/parts").json()}
+    assert {"tt-motor", "wheel-65mm", "pla-filament"} <= parts.keys()
+    assert all(v["price"] for v in parts["tt-motor"]["vendors"])
+
+
 def test_filter_and_search(client):
-    assert [p["id"] for p in client.get("/api/parts", params={"kind": "board"}).json()] == ["uno-r3"]
+    boards = {p["id"] for p in client.get("/api/parts", params={"kind": "board"}).json()}
+    assert boards == {"uno-r3", "esp32-devkit"}
     assert [p["id"] for p in client.get("/api/parts", params={"q": "ultrasonic"}).json()] == ["hc-sr04"]
+
+
+def test_website_is_served(client):
+    res = client.get("/")
+    assert res.status_code == 200 and "Parts catalogue" in res.text
+    assert client.get("/app.js").status_code == 200
 
 
 def test_model_file_download(client):
@@ -34,12 +47,12 @@ def test_model_file_download(client):
 def test_upload_waits_for_review_then_appears(client):
     created = client.post("/api/parts", json=NEW_PART)
     assert created.status_code == 201 and created.json()["approved"] is False
-    assert "tcrt5000" not in {p["id"] for p in client.get("/api/parts").json()}
-    assert "tcrt5000" in {p["id"] for p in client.get("/api/review").json()}
+    assert "vl53l0x" not in {p["id"] for p in client.get("/api/parts").json()}
+    assert "vl53l0x" in {p["id"] for p in client.get("/api/review").json()}
 
-    client.post("/api/parts/tcrt5000/approve")
+    client.post("/api/parts/vl53l0x/approve")
     listed = {p["id"]: p for p in client.get("/api/parts").json()}
-    assert listed["tcrt5000"]["vendors"][0]["price"] == 2.5
+    assert listed["vl53l0x"]["vendors"][0]["price"] == 2.5
 
     assert client.post("/api/parts", json=NEW_PART).status_code == 409
 

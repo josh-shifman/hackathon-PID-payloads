@@ -1,26 +1,30 @@
 """Parts catalogue API.
 
 Run from webapp/backend:  uv run uvicorn app.main:app --reload
-Then open http://localhost:8000/docs to try every endpoint.
+Website: http://localhost:8000   API docs: http://localhost:8000/docs
 """
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import mujoco
 from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import or_
 from sqlmodel import Session, col, select
 
 from app.db import get_session, init_db
 from app.models import Part, PartIn, PartOut
-from app.seed import seed_if_empty
+from app.seed import seed
+
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    seed_if_empty()
+    seed()
     yield
 
 
@@ -102,3 +106,8 @@ def approve_part(part_id: str, session: Session = Depends(get_session)):
     session.commit()
     session.refresh(part)
     return to_out(part)
+
+
+# The website. Mounted last so the /api routes above take priority.
+if FRONTEND_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
