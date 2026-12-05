@@ -1,4 +1,4 @@
-# PID Payloads robotics workspace
+# Actuate robotics workspace
 
 Open **PID Component Library.exe** on Windows. From the checkout, double-click **Launch Component Library.cmd**. The desktop has **Simulation** and **Component library** tabs. On first launch the simulation opens a stock TurtleBot3 Burger with no library hardware attached.
 

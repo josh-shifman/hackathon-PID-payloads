@@ -4,7 +4,7 @@
 
 ## What this is
 
-The website side of PID Payloads: a Thingiverse-style catalogue of robot parts
+The website side of Actuate: a Thingiverse-style catalogue of robot parts
 (boards, sensors, motors, ...) that are ready to use in MuJoCo.
 
 - **People** browse parts, see specs, prices and where to buy them, upload new parts,
