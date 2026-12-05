@@ -37,6 +37,7 @@ def label(parent, text, size=11, color=INK, bold=False, **kwargs):
 class Library:
     def __init__(self, root, workspace):
         self.root, self.store = root, workspace
+        self.parts = workspace.catalogue()
         self.part_id = next(iter(CATALOG))
         self.query = tk.StringVar()
         self.status = tk.StringVar(value="Local workspace")
@@ -64,6 +65,7 @@ class Library:
         label(self.rail, "Find a component", 10, RAIL_TEXT).pack(anchor="w")
         search = ttk.Entry(self.rail, textvariable=self.query)
         search.pack(fill="x", pady=(5, 8))
+        ttk.Button(self.rail, text="Add part from URL", command=self.add_product).pack(fill="x")
         self.items = tk.Frame(self.rail, bg=RAIL)
         self.items.pack(fill="x")
         self.query.trace_add("write", lambda *_: self.catalog())
@@ -111,7 +113,7 @@ class Library:
 
     @property
     def part(self):
-        return CATALOG[self.part_id]
+        return self.parts[self.part_id]
 
     @staticmethod
     def clear(frame):
@@ -121,11 +123,11 @@ class Library:
     def catalog(self):
         self.clear(self.items)
         count = 0
-        for key, c in CATALOG.items():
+        for key, c in self.parts.items():
             if (
                 self.query.get().casefold()
                 not in (
-                    c["name"] + " " + c["subtitle"] + " " + KINDS[c["kind"]]
+                    c["name"] + " " + c["subtitle"] + " " + KINDS.get(c["kind"], c["subtitle"])
                 ).casefold()
             ):
                 continue
@@ -133,7 +135,7 @@ class Library:
             active = self.part_id == key
             tk.Button(
                 self.items,
-                text=c["name"] + "\n" + KINDS[c["kind"]],
+                text=c["name"] + "\n" + KINDS.get(c["kind"], c["subtitle"]),
                 justify="left",
                 anchor="w",
                 padx=12,
@@ -149,6 +151,42 @@ class Library:
             ).pack(fill="x", pady=2)
         if not count:
             label(self.items, "No matching components", 10, RAIL_TEXT).pack(anchor="w")
+
+    def add_product(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Add part from URL")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        fields = []
+        for title in ("Product URL", "Display name (optional)", "Category (optional)",
+                      "Specifications or notes (optional)"):
+            ttk.Label(dialog, text=title).pack(anchor="w", padx=12, pady=(8, 0))
+            field = ttk.Entry(dialog, width=64)
+            field.pack(fill="x", padx=12)
+            fields.append(field)
+
+        def example():
+            values = ("https://www.pololu.com/product/1420", "Pololu 1420 black wheel pair",
+                      "Wheel", "60 mm diameter, 8 mm width, 3 mm D-shaft, silicone tires")
+            for field, value in zip(fields, values):
+                field.delete(0, "end")
+                field.insert(0, value)
+
+        def save():
+            try:
+                key = self.store.add_product(*(field.get() for field in fields))
+            except (ValueError, sqlite3.Error) as err:
+                messagebox.showerror("Could not add part", str(err), parent=dialog)
+                return
+            dialog.destroy()
+            self.parts = self.store.catalogue()
+            self.query.set("")
+            self.inspect(key)
+            self.status.set("Part saved to your local catalogue")
+
+        ttk.Button(dialog, text="Use example wheel", command=example).pack(side="left", padx=12, pady=12)
+        ttk.Button(dialog, text="Save part", command=save).pack(side="right", padx=12, pady=12)
+        fields[0].focus_set()
 
     def load_example(self, target="bench"):
         title = "SO-101 arm" if target == "so101" else "Sensor bench"
@@ -199,7 +237,7 @@ class Library:
             self.assembly, text="Load bench example…", command=self.load_example
         ).pack(anchor="w", pady=(10, 0))
         label(
-            self.heading, f"{KINDS[c['kind']]}   /   Profile v{c['version']}", 10, MUTED
+            self.heading, "Product listing" if c["kind"] == "product" else f"{KINDS[c['kind']]}   /   Profile v{c['version']}", 10, MUTED
         ).pack(anchor="w")
         action = ttk.Button(
             self.heading,
@@ -209,11 +247,13 @@ class Library:
             command=self.toggle_selection,
             style="Primary.TButton",
         )
-        action.pack(side="right", pady=6)
+        if c["kind"] != "product":
+            action.pack(side="right", pady=6)
         label(self.heading, c["name"], 23, INK, True).pack(anchor="w")
         overview = self.pages["Overview"]
         self.clear(overview)
-        draw(overview, c["kind"])
+        if c["kind"] != "product":
+            draw(overview, c["kind"])
         label(overview, c["subtitle"], 15, INK, True).pack(anchor="w")
         label(
             overview, c["description"], 10, MUTED, wraplength=485, justify="left"
@@ -233,7 +273,12 @@ class Library:
             text=c["reference"] + " ↗",
             command=lambda: webbrowser.open(c["source"]),
         ).pack(anchor="w")
-        self.files()
+        product = c["kind"] == "product"
+        self.tabs.tab(1, state="disabled" if product else "normal")
+        if product:
+            self.tabs.select(0)
+        else:
+            self.files()
 
     def toggle_selection(self):
         if self.store.picks().get(self.part["kind"]) == self.part_id:
@@ -362,7 +407,7 @@ class Library:
         picks = self.store.picks()
         for kind, title in KINDS.items():
             if kind not in picks:
-                self.inspect(next(k for k, c in CATALOG.items() if c["kind"] == kind))
+                self.inspect(next(k for k, c in self.parts.items() if c["kind"] == kind))
                 self.tabs.select(0)
                 self.status.set("Add a " + title.lower() + " to your assembly.")
                 return

@@ -29,3 +29,13 @@ To connect a different robot, create a site whose local +Z points along the meas
 Run python -m unittest discover -s desktop -v from the repository root. The integration test runs the compiled sketch under AVR8js on the bench and the SO-101, changes target distance, and checks PWM, joint movement, echo counts and elapsed MCU cycles. Install Python MuJoCo and Node for those checks.
 
 [AVR8js source](https://github.com/wokwi/avr8js) · [PICSimLab sensor source](https://github.com/lcgamboa/picsimlab/blob/cbc638a5f92a3e22282e077288222c6464e6a06f/src/parts/input_hcsr04.cc) · [SO-101 source model](https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/robotstudio_so101) · [Arduino IDE](https://www.arduino.cc/en/software/)
+
+## Add a wheel from a product URL
+
+Open **Launch Component Library.cmd**. Click **Add part from URL** in the left sidebar, directly below the search box.
+
+![Catalogue sidebar with the add-part button below search](screenshots/catalogue.png)
+
+Paste the manufacturer's link into **Product URL**, the first field. To try the [Pololu 1420 wheel](https://www.pololu.com/product/1420), click **Use example wheel** to fill in the form. Click **Save part**, then search for **1420** in the catalogue.
+
+![Wheel product URL in the first field, with the Save part button at bottom right](screenshots/wheel-url.png)

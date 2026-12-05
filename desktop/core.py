@@ -9,6 +9,7 @@ import sqlite3
 import tempfile
 import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
 from project_export import add_project
@@ -128,11 +129,38 @@ class Workspace:
         self.db.row_factory = sqlite3.Row
         with self.db:
             self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS product_parts(url TEXT PRIMARY KEY, name TEXT, category TEXT, details TEXT);
                 CREATE TABLE IF NOT EXISTS picks(kind TEXT PRIMARY KEY, part TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS files(part TEXT, role TEXT, name TEXT, body BLOB,
                                                  PRIMARY KEY(part, role));
                 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
             """)
+
+    def add_product(self, url, name="", category="", details=""):
+        url = url.strip()
+        parsed = urlsplit(url)
+        if (parsed.scheme not in ("https", "http") or not parsed.hostname
+                or parsed.username is not None or any(ch.isspace() for ch in url)
+                or chr(92) in url):
+            raise ValueError("Enter an http or https product URL.")
+        name = name.strip() or (parsed.hostname + parsed.path).rstrip("/")
+        with self.db:
+            try:
+                self.db.execute("INSERT INTO product_parts VALUES (?, ?, ?, ?)",
+                                (url, name, category.strip() or "Part", details.strip()))
+            except sqlite3.IntegrityError as err:
+                raise ValueError("This product URL is already in your catalogue.") from err
+        return url
+
+    def catalogue(self):
+        parts = dict(CATALOG)
+        for url, name, category, details in self.db.execute(
+            "SELECT url, name, category, details FROM product_parts ORDER BY name"
+        ):
+            parts[url] = dict(id=url, kind="product", name=name, subtitle=category,
+                              description=details, specs={}, source=url,
+                              reference="Open product page", provenance="Local catalogue entry")
+        return parts
 
     def picks(self):
         return dict(self.db.execute("SELECT kind, part FROM picks"))
