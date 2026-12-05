@@ -23,11 +23,15 @@ uv sync
 uv run uvicorn app.main:app --reload
 ```
 
-Open <http://localhost:8000/docs> to try every endpoint in the browser.
+Open <http://localhost:8000> for the catalogue website, or <http://localhost:8000/docs>
+to try every API endpoint in the browser.
 Run the tests with `uv run pytest -q`.
 
 On first start the database (`backend/data/catalogue.db`, not committed) is filled
-from `desktop/catalog.json`. Delete the file to reset it.
+from `desktop/catalog.json` plus **dummy parts** (`backend/app/dummy_parts.py`, made-up
+prices, labelled "Example data" on the site). Delete the file to reset it.
+
+The website is plain HTML/CSS/JS in `frontend/` (no build step); the backend serves it.
 
 ## API (v0)
 
@@ -80,7 +84,8 @@ uploaded through the website; it only changes through reviewed GitHub pull reque
 
 ### Next steps (proposed)
 
-- [ ] Simple frontend for browsing parts (stack still to be decided)
+- [x] Catalogue website: browse, search, filter, part pages with vendors and prices
+- [ ] Replace dummy parts with real, checked ones
 - [ ] Check uploaded MuJoCo models actually load before approval
 - [ ] Logins, so only reviewers can approve
 - [ ] STEP file uploads and sensor profile editing
