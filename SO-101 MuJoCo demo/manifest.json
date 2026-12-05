@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "scene": "so101",
+  "engine": {
+    "cpu": "avr8js@0.21.1",
+    "sensor": "PICSimLab HC-SR04 @ cbc638a5"
+  },
+  "bindings": {
+    "site": "library_range_site",
+    "actuator": "gripper",
+    "trigger_pin": 7,
+    "echo_pin": 8,
+    "pwm_pin": 9
+  },
+  "components": {
+    "board": {
+      "id": "uno-r3",
+      "version": "1.0",
+      "source": "https://docs.arduino.cc/hardware/uno-rev3/",
+      "assets": {
+        "model": {
+          "path": "board/model/uno.json",
+          "sha256": "64e8fa0a554a91de36e62129f891cc2dc2906733127a19cbe0c27d19af706653"
+        },
+        "firmware": {
+          "path": "board/firmware/RangeControl.ino.hex",
+          "sha256": "c69f2f0e2029466f5aee357edd408212b720c42ff3f6038506b5450f42e762c6"
+        },
+        "source": {
+          "path": "board/source/RangeControl.ino",
+          "sha256": "2d979e034bb96a93b71ba257157ddd539ae5307c80907a3ecb028c0d0e956f30"
+        }
+      }
+    },
+    "sensor": {
+      "id": "hc-sr04",
+      "version": "1.0",
+      "source": "https://docs.wokwi.com/parts/wokwi-hc-sr04",
+      "assets": {
+        "model": {
+          "path": "sensor/model/rangefinder.xml",
+          "sha256": "c79dd5b9e7907167376c1438b421c363a1f519d40ac38145bc5eef7fc632071d"
+        }
+      }
+    }
+  },
+  "pwm_mapping": "linear_duty_to_actuator_ctrlrange",
+  "sensor_behavior": {
+    "min_m": 0.02,
+    "max_m": 4.0,
+    "echo_us_per_cm": 58,
+    "trigger_min_us": 10,
+    "out_of_range": "no_echo"
+  }
+}

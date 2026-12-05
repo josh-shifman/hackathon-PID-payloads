@@ -1,0 +1,15 @@
+<mujoco model="sensor bench">
+  <option timestep="0.002" gravity="0 0 0"/>
+  <include file="pid_range.xml"/>
+  <worldbody>
+    <geom name="target" type="box" pos="0 0 0.55" size="0.12 0.12 0.05"/>
+    <body name="probe">
+      <joint name="probe_slide" type="slide" axis="1 0 0" damping="1"/>
+      <geom type="box" size="0.02 0.02 0.02" mass="0.1"/>
+      <site name="library_range_site" pos="0 0 0.03" size="0.003"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="probe_target" joint="probe_slide" kp="10" ctrlrange="0 0.1"/>
+  </actuator>
+</mujoco>

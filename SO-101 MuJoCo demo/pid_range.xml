@@ -1,0 +1,5 @@
+<mujoco>
+  <sensor>
+    <rangefinder name="library_range" site="library_range_site" />
+  </sensor>
+</mujoco>
