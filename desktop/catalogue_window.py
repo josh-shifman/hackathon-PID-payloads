@@ -1,4 +1,4 @@
-"""Online catalogue window for the desktop app.
+"""Shared catalogue panel (a tab in the desktop app) and standalone window.
 
 Shows the same parts as the website (webapp/), using the website's backend API:
 search, filters, sorting, pictures, price ranges, vendor links, ratings and comments,
@@ -141,23 +141,21 @@ def text(parent, value, size=10, color=INK, bold=False, bg=None, **kwargs):
     )
 
 
-class CatalogueWindow(tk.Toplevel):
-    """Browse the shared parts catalogue. `local_ids` are parts this app can simulate;
-    `open_local(id)` shows one of them in the main library window."""
+class CataloguePanel(tk.Frame):
+    """Browse the shared parts catalogue. Lives in a tab of the desktop app (or in
+    CatalogueWindow). `local_ids` are parts this app can simulate; `open_local(id)` shows
+    one of them in the component library; `use_model(id, filename, data)` puts the
+    catalogue's model into the local project."""
 
     def __init__(self, master, local_ids=(), open_local=None, client=None, use_model=None):
-        super().__init__(master)
+        super().__init__(master, bg=PAPER)
         self.client = client or CatalogueClient()
         self.local_ids, self.open_local, self.use_model = set(local_ids), open_local, use_model
         self.all_parts, self.images, self.selected = [], {}, None
-        self.title("PID Payloads  /  Online catalogue")
-        self.geometry("1120x760")
-        self.minsize(860, 560)
-        self.configure(bg=PAPER)
 
         top = tk.Frame(self, bg=PAPER, padx=18, pady=12)
         top.pack(fill="x")
-        text(top, "Online catalogue", 20, INK, True).pack(side="left")
+        text(top, "Shared catalogue", 20, INK, True).pack(side="left")
         self.server = text(top, f"  {self.client.base}", 9, MUTED)
         self.server.pack(side="left", padx=8)
         ttk.Button(top, text="Open website ↗", command=lambda: webbrowser.open(self.client.base + "/#/parts")).pack(side="right")
@@ -440,6 +438,24 @@ class CatalogueWindow(tk.Toplevel):
         with open(path, "wb") as file:
             file.write(data)
         messagebox.showinfo("Saved", f"Saved {part['name']} model to\n{path}", parent=self)
+
+
+class CatalogueWindow(tk.Toplevel):
+    """The catalogue in its own window (the desktop app shows it as a tab instead)."""
+
+    def __init__(self, master, **options):
+        super().__init__(master)
+        self.title("PID Payloads  /  Shared catalogue")
+        self.geometry("1120x760")
+        self.minsize(860, 560)
+        self.configure(bg=PAPER)
+        self.panel = CataloguePanel(self, **options)
+        self.panel.pack(fill="both", expand=True)
+
+    def __getattr__(self, name):  # window.all_parts, window.show_part(...) etc. reach the panel
+        if name == "panel":
+            raise AttributeError(name)
+        return getattr(self.panel, name)
 
 
 if __name__ == "__main__":

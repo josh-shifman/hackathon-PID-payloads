@@ -143,17 +143,22 @@ class DesktopTests(unittest.TestCase):
             try:
                 ui = Library(root, store)
                 ui.search.set("uno")
-                with patch("catalogue_window.CatalogueWindow") as window:
+                # The catalogue opens as a tab; no server needed for this test.
+                with patch("catalogue_window.CatalogueClient.parts", return_value=[]):
                     ui.open_catalogue()
-                    options = window.call_args.kwargs
-                    self.assertIn("hc-sr04", options["local_ids"])
-                    self.assertNotIn("tt-motor", options["local_ids"])
-                    options["open_local"]("hc-sr04")
+                    panel = ui.catalogue
+                    self.assertEqual(ui.tabs.select(), str(panel))
+                    self.assertIn("hc-sr04", panel.local_ids)
+                    self.assertNotIn("tt-motor", panel.local_ids)
+                    panel.open_local("hc-sr04")
+                    ui.open_catalogue()  # opening again reuses the same tab
+                    self.assertEqual(ui.tabs.select(), str(panel))
+                    self.assertEqual(sum(ui.tabs.tab(t, "text") == "Shared catalogue" for t in ui.tabs.tabs()), 1)
+                ui.show_library()
                 self.assertEqual(ui.tabs.select(), str(ui.library))
                 self.assertEqual(ui.part_id, "hc-sr04")
                 self.assertEqual(ui.search.get(), "")
                 self.assertEqual(store.picks(), {})
-                window.return_value.destroy.assert_called_once()
             finally:
                 root.destroy()
                 store.db.close()
