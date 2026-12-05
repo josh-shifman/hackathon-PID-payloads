@@ -30,6 +30,8 @@ from theme import (
     setup,
 )
 
+from workflow import WorkflowPanel
+
 CAMERA = {
     "id": "inspection-camera",
     "name": "Inspection camera",
@@ -53,8 +55,11 @@ KINDS = {
 
 
 class Library:
-    def __init__(self, root, workspace):
+    def __init__(self, root, workspace, project=None, on_close=None):
+        """`project` (projects.Project) is the open project, if any; `on_close` returns to
+        the Home screen. Without them this is the single shared workspace, as before."""
         self.root, self.store = root, workspace
+        self.project, self.on_close = project, on_close
         self.part_id = "uno-r3"
         self.status = tk.StringVar(value="Local workspace")
         self.search = tk.StringVar()
@@ -62,7 +67,7 @@ class Library:
             k: tk.StringVar(value=v) for k, v in workspace.bindings().items()
         }
         setup(root)
-        root.title("PID Payloads  /  Component library")
+        root.title(f"PID Payloads  /  {project.name}" if project else "PID Payloads  /  Component library")
         root.geometry("1230x790")
         root.minsize(970, 660)
         top = frame(root, BG, padx=20, pady=11)
@@ -83,8 +88,18 @@ class Library:
                 outline="",
             )
         label(top, "PID Payloads", 17, bold=True).pack(side="left")
-        label(top, "Robotics workspace", 10, MUTED).pack(side="left", padx=16)
+        if project:
+            label(top, "/", 14, MUTED).pack(side="left", padx=(12, 0))
+            label(top, project.name, 14, ACCENT, bold=True).pack(side="left", padx=(10, 0))
+        else:
+            label(top, "Robotics workspace", 10, MUTED).pack(side="left", padx=16)
         button(top, "Export project…", self.export, True).pack(side="right")
+        if on_close:
+            button(top, "← Projects", self.close_project).pack(side="right", padx=(0, 8))
+        if project:
+            button(top, "Back to Workflow", lambda: self.tabs.select(self.workflow)).pack(
+                side="right", padx=(0, 8)
+            )
         frame(root, LINE, height=1).pack(fill="x")
         main = frame(root, BG, padx=18, pady=8)
         main.pack(fill="both", expand=True)
@@ -110,9 +125,13 @@ class Library:
         shell.pack(fill="both", expand=True)
         # Firmware editor: embedded VS Code for the selected board (Windows; see editor_pane.py).
         self.editor = EditorPane(self.tabs, self)
-        self.tabs.add(self.editor, text="VS Code")
+        self.tabs.add(self.editor, text="IDE")
         self.run_review = RunReviewPane(self.tabs, self)
         self.tabs.add(self.run_review, text="Alloy Run Review")
+        if project:
+            self.workflow = WorkflowPanel(self.tabs, self)
+            self.tabs.insert(0, self.workflow, text="Workflow")
+            self.tabs.select(self.workflow)
         bottom = frame(root, BG, padx=20, pady=5)
         bottom.pack(fill="x")
         label(bottom, "", 9, MUTED, textvariable=self.status).pack(anchor="w")
@@ -147,7 +166,8 @@ class Library:
                 continue
             found = True
             selected = k == self.part_id
-            b = tk.Button(
+            # A label, not tk.Button: macOS draws buttons white and ignores bg colours.
+            b = tk.Label(
                 self.items,
                 text=c["name"] + "\n" + KINDS[c["kind"]],
                 font=("Segoe UI", 11),
@@ -155,14 +175,14 @@ class Library:
                 anchor="w",
                 padx=12,
                 pady=10,
-                bd=0,
-                relief="flat",
+                cursor="hand2",
                 bg=FIELD if selected else PANEL,
                 fg=ACCENT if selected else TEXT,
-                activebackground=FIELD,
-                activeforeground=ACCENT,
-                command=lambda key=k: self.inspect(key),
             )
+            b.bind("<Button-1>", lambda _e, key=k: self.inspect(key))
+            if not selected:
+                b.bind("<Enter>", lambda _e, w=b: w.configure(bg=FIELD))
+                b.bind("<Leave>", lambda _e, w=b: w.configure(bg=PANEL))
             b.pack(fill="x", pady=1)
         if not found:
             label(self.items, "No matching components", color=MUTED).pack(anchor="w")
@@ -172,24 +192,35 @@ class Library:
         self.refresh()
 
     def open_catalogue(self):
-        from catalogue_window import CatalogueWindow
+        """Show the shared catalogue in its own tab (created the first time)."""
+        if getattr(self, "catalogue", None) is not None:
+            self.tabs.select(self.catalogue)
+            return
+        from catalogue_window import CataloguePanel
 
         def open_local(part_id):
             self.search.set("")
             self.show_library(part_id)
-            catalogue.destroy()
-            self.root.lift()
 
         def use_model(key, filename, data):
-            # The library validates the file exactly like a manual import.
+            # Validate like a manual import before selecting the part for placement or wiring.
+            if filename in {"", ".", ".."} or "/" in filename or "\\" in filename:
+                raise ValueError("The catalogue returned an invalid model filename.")
             with tempfile.TemporaryDirectory() as folder:
                 path = Path(folder) / filename
                 path.write_bytes(data)
-                self.store.attach(key, "model", path)
-            self.show_library(key)
-            self.status.set(f"{PARTS[key]['name']} now uses the catalogue model")
+                try:
+                    self.store.attach(key, "model", path)
+                except ParseError as err:
+                    raise ValueError(f"Invalid model XML: {err}") from err
+            self.part_id = key
+            self.search.set("")
+            self.add()
+            self.status.set(f"Added {PARTS[key]['name']} from the shared catalogue")
 
-        catalogue = CatalogueWindow(self.root, local_ids=PARTS, open_local=open_local, use_model=use_model)
+        self.catalogue = CataloguePanel(self.tabs, local_ids=PARTS, open_local=open_local, use_model=use_model)
+        self.tabs.add(self.catalogue, text="Shared catalogue")
+        self.tabs.select(self.catalogue)
 
     def included(self):
         if self.part["kind"] == "camera":
@@ -266,6 +297,24 @@ class Library:
             )
         self.simulation.update_summary()
 
+    def close_project(self):
+        """Close this project and go back to the Home screen."""
+        if not self.save_before_close():
+            return
+        self.editor.close()
+        self.simulation.close_native()
+        for child in self.root.winfo_children():
+            child.destroy()
+        self.store.db.close()
+        if self.on_close:
+            self.on_close()
+
+    def save_before_close(self):
+        if self.editor.save_sketch():
+            return True
+        self.tabs.select(self.editor)
+        return False
+
     def show_library(self, key=None):
         if key:
             self.inspect(key)
@@ -281,6 +330,8 @@ class Library:
 
     def remove(self):
         kind = self.part["kind"]
+        if kind == "board" and not self.save_before_close():
+            return
         if kind in ("sensor", "camera") and not self.simulation.remove_mount(kind):
             return
         if kind != "camera":
@@ -396,6 +447,7 @@ def main():
     parser.add_argument("--native-host", type=int)
     parser.add_argument("--signal", type=Path)
     parser.add_argument("--firmware", type=Path)
+    parser.add_argument("--project", type=Path, help="Open this project (.pidproj file or folder).")
     args = parser.parse_args()
     if args.native_host is not None:
         from native_controls import launch
@@ -404,21 +456,97 @@ def main():
         return
     configure_display()
     root = tk.Tk()
-    directory = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PID Payloads"
-    store = Workspace(directory / "library.sqlite3")
-    try:
-        app = Library(root, store)
-        root.protocol("WM_DELETE_WINDOW", lambda: (app.editor.close(), root.destroy()))
+    if args.scene or args.controls:
+        # Direct launch on a robot file: the single shared workspace, as before projects.
+        directory = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PID Payloads"
+        store = Workspace(directory / "library.sqlite3")
+        try:
+            app = Library(root, store)
+            def close():
+                if app.save_before_close():
+                    app.editor.close()
+                    root.destroy()
 
-        def open_workspace():
-            app.simulation.startup(args.scene)
-            if args.controls and app.simulation.model is not None:
-                root.after_idle(app.simulation.native_button.invoke)
+            root.protocol("WM_DELETE_WINDOW", close)
 
-        root.after_idle(open_workspace)
-        root.mainloop()
-    finally:
-        store.db.close()
+            def open_workspace():
+                app.simulation.startup(args.scene)
+                if args.controls and app.simulation.model is not None:
+                    root.after_idle(app.simulation.native_button.invoke)
+
+            root.after_idle(open_workspace)
+            root.mainloop()
+        finally:
+            store.db.close()
+        return
+    shell = Shell(root)
+    if args.project:
+        shell.open_path(args.project)
+    else:
+        shell.show_home()
+    root.mainloop()
+
+
+class Shell:
+    """KiCad-style flow: a Home screen listing projects; opening one shows the workspace tabs."""
+
+    def __init__(self, root):
+        self.root, self.library = root, None
+        setup(root)
+        root.geometry("1230x790")
+        root.minsize(970, 660)
+        root.protocol("WM_DELETE_WINDOW", self.quit)
+
+    def show_home(self):
+        from home import HomeScreen
+
+        self.library = None
+        for child in self.root.winfo_children():
+            child.destroy()
+        self.root.title("PID Payloads  /  Projects")
+        HomeScreen(self.root, self.open_project).pack(fill="both", expand=True)
+
+    def open_path(self, path):
+        import projects
+
+        try:
+            self.open_project(projects.open_project(path))
+        except (OSError, ValueError) as err:
+            messagebox.showerror("Couldn't open the project", str(err), parent=self.root)
+            self.show_home()
+
+    def open_project(self, project, example=None):
+        """Open a project; `example` ("so101", "bench", "turtlebot") fills a new project."""
+        import projects
+
+        for child in self.root.winfo_children():
+            child.destroy()
+        project.touch()
+        projects.remember(project)
+        store = Workspace(project.workspace)
+        self.library = Library(self.root, store, project=project, on_close=self.show_home)
+
+        def start():
+            sim = self.library.simulation
+            if example in ("so101", "bench"):
+                store.load_example(example)
+                for key, value in store.bindings().items():
+                    self.library.binding_fields[key].set(value)
+                sim.forget_document()
+                sim.run_preset()
+            else:
+                sim.startup(None)
+
+        self.root.after_idle(start)
+
+    def quit(self):
+        if self.library:
+            if not self.library.save_before_close():
+                return
+            self.library.editor.close()
+            self.library.simulation.close_native()
+            self.library.store.db.close()
+        self.root.destroy()
 
 
 if __name__ == "__main__":

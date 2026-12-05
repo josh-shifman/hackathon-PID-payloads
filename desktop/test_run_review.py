@@ -19,11 +19,61 @@ from urllib.request import urlopen
 import alloy_mcp
 from app import Library
 from core import Workspace
-from review_run import assembly, export_mcap, limits_for, measure
+from review_pane import RunReviewPane
+from review_run import CHECKS, assembly, export_mcap, limits_for, measure
 from robot_document import SAMPLE
+from theme import setup
 
 
 class ReviewTests(unittest.TestCase):
+    def test_measurements_layout_at_windows_display_scales(self):
+        config = {"robot": "TurtleBot3 Burger", "sensors": [], "cameras": [], "firmware_sha256": None,
+                  "checks": ["warnings", "travel"], "target": False, "bound": None}
+        results = {key: {"label": CHECKS[key].label, "op": CHECKS[key].direction, "unit": CHECKS[key].unit,
+                         "limit": CHECKS[key].default, "value": value, "passed": True}
+                   for key, value in zip(config["checks"], (0, .00010066))}
+        run = {"id": "layout", "assembly": config, "events": [], "checks": results,
+               "samples": [{"time_s": .002, "travel_m": .00010066}, {"time_s": .004, "travel_m": .00009}]}
+        for dpi in (96, 144, 192):
+            with self.subTest(dpi=dpi), ExitStack() as stack:
+                root = tk.Tk()
+                stack.callback(root.destroy)
+                root.tk.call("tk", "scaling", dpi / 72)
+                setup(root)
+                store = Workspace(Path(":memory:"))
+                stack.callback(store.db.close)
+                pane = RunReviewPane(root, SimpleNamespace(store=store, simulation=None))
+                pane.pack(fill="both", expand=True)
+                with patch("review_pane.assembly", return_value=(config, {}, {}, "layout")):
+                    pane.activate()
+                store.db.execute("INSERT INTO review_runs VALUES (?,?,?,?)", ("layout", config["robot"], 0, json.dumps(run)))
+                pane.reload_history("layout")
+                for geometry in ("970x440", "1440x760"):
+                    root.geometry(geometry)
+                    root.update()
+                    for parent in (pane.setup, pane.requirements):
+                        for widget in parent.winfo_children():
+                            if isinstance(widget, tk.Label):
+                                self.assertLessEqual(widget.winfo_reqwidth(), widget.winfo_width())
+                                self.assertLessEqual(widget.winfo_reqheight(), widget.winfo_height())
+                    self.assertGreaterEqual(pane.run_button.winfo_width(), pane.run_button.winfo_reqwidth())
+                    for item in pane.scores.get_children():
+                        self.assertGreater(pane.scores.bbox(item)[3], pane.table_font.metrics("linespace"))
+                        for col, value in zip(pane.scores["columns"], pane.scores.item(item, "values")):
+                            self.assertGreater(pane.scores.column(col, "width"), pane.table_font.measure(value))
+                    self.assertTrue(pane.plot.find_all())
+                    for item in pane.plot.find_all():
+                        if pane.plot.type(item) == "text":
+                            x, y, right, bottom = pane.plot.bbox(item)
+                            self.assertGreaterEqual(min(x, y), 0)
+                            self.assertLessEqual(right, pane.plot.winfo_width())
+                            self.assertLessEqual(bottom, pane.plot.winfo_height())
+                    view = pane.export_button.master.master
+                    view.yview_moveto(1)
+                    root.update()
+                    self.assertLessEqual(pane.export_button.winfo_rooty() + pane.export_button.winfo_height(),
+                                         view.winfo_rooty() + view.winfo_height())
+
     @unittest.skipUnless(importlib.util.find_spec("mujoco"), "requires MuJoCo")
     def test_imported_sensor_and_camera_without_firmware(self):
         import mujoco

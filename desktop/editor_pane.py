@@ -1,12 +1,13 @@
-"""Windows VS Code host and firmware test pane for the component library."""
+"""Firmware editing and testing, with an embedded VS Code host on Windows."""
 
+from contextlib import closing
 import ctypes
 from ctypes import wintypes
-from contextlib import closing
 import json
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -16,9 +17,29 @@ import threading
 import time
 import tkinter as tk
 from tkinter import messagebox, ttk
+
 import zipfile
 
 from core import CATALOG, ROOT, Workspace
+from theme import ACCENT, FIELD, LINE, PANEL, TEXT
+
+
+SOURCE_SUFFIXES = {".ino", ".c", ".cpp", ".h", ".hpp"}
+TOKEN_COLORS = {
+    "comment": "#82aa73", "string": "#e9af8c", "directive": "#d3a9ed",
+    "keyword": "#83baff", "number": "#bde0a1", "call": "#e8d095",
+}
+ARDUINO_TOKENS = re.compile(
+    r'(?P<comment>//[^\n]*|/\*[\s\S]*?(?:\*/|\Z))'
+    r"""|(?P<string>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')"""
+    r'|(?P<directive>^[ \t]*#\s*\w+)'
+    r'|(?P<keyword>\b(?:void|bool|byte|char|int|long|short|float|double|unsigned|signed|const|'
+    r'static|volatile|auto|class|struct|enum|if|else|switch|case|for|while|do|break|continue|'
+    r'return|true|false|HIGH|LOW|INPUT|OUTPUT|INPUT_PULLUP)\b)'
+    r'|(?P<number>\b(?:0[xX][0-9a-fA-F]+|[0-9]+(?:\.[0-9]*)?)(?:[uUlLfF]+)?\b)'
+    r'|(?P<call>\b[A-Za-z_]\w*(?=[ \t]*\())',
+    re.MULTILINE,
+)
 
 
 def code_executable():
@@ -83,13 +104,40 @@ def configure_display():
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 
-def simulate(temp, robot, sketch, board, fqbn, cli, events):
+def compile_sketch(sketch, fqbn, cli, events, companions):
+    """Worker thread: compile with Arduino CLI; report ("compiled", (sketch, hex)) or ("error", msg)."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="pid-compile-") as temp:
+            folder = Path(temp)
+            source = folder / "Robot" / "Robot.ino"
+            source.parent.mkdir()
+            source.write_bytes(sketch)
+            for relative, content in companions.items():
+                part = source.parent / relative
+                part.parent.mkdir(parents=True, exist_ok=True)
+                part.write_bytes(content)
+            result = subprocess.run(
+                [cli, "compile", "--fqbn", fqbn, "--output-dir", str(folder / "build"), str(source.parent)],
+                capture_output=True, text=True, errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if result.returncode:
+                raise ValueError((result.stderr or result.stdout).strip())
+            events.put(("compiled", (sketch, (folder / "build" / "Robot.ino.hex").read_bytes())))
+    except Exception as err:  # reported to the user in the pane
+        events.put(("error", str(err)))
+
+
+def simulate(temp, robot, sketch, board, fqbn, cli, events, companions):
     try:
         with temp as directory:
             folder = Path(directory)
             source = folder / "Robot" / "Robot.ino"
             source.parent.mkdir()
             source.write_bytes(sketch)
+            for relative, content in companions.items():
+                part = source.parent / relative
+                part.parent.mkdir(parents=True, exist_ok=True)
+                part.write_bytes(content)
             result = subprocess.run(
                 [cli, "compile", "--fqbn", fqbn, "--output-dir", str(folder / "build"),
                  str(source.parent)], capture_output=True, text=True, errors="replace",
@@ -122,8 +170,11 @@ class EditorPane(ttk.Frame):
         super().__init__(parent, padding=8)
         self.library = library
         self.attempted = False
-        self.board = self.process = self.hwnd = None
+        self.board = self.process = self.hwnd = self.sketch = None
         self.busy = False
+        self.buffer = self.open_file = None
+        self.dirty = False
+        self.shortcuts = {}
         self.events = queue.Queue()
         header = ttk.Frame(self)
         header.pack(fill="x", padx=4, pady=(4, 6))
@@ -141,36 +192,151 @@ class EditorPane(ttk.Frame):
         ttk.Label(self, textvariable=self.note).pack(side="bottom", anchor="w", padx=4, pady=(4, 0))
         self.host = tk.Frame(self, bg="#1e1e1e")
         self.host.pack(fill="both", expand=True)
+        if sys.platform == "darwin":
+            self.font_size = 13
+            self.zoom_out = ttk.Button(
+                controls, text="A−", width=3, command=lambda: self.zoom(-1)
+            )
+            self.zoom_in = ttk.Button(
+                controls, text="A+", width=3, command=lambda: self.zoom(1)
+            )
+            self.zoom_out.pack(side="left", before=self.run, padx=(0, 3))
+            self.zoom_in.pack(side="left", before=self.run, padx=(0, 8))
+            style = ttk.Style(self)
+            style.configure(
+                "Firmware.Treeview", background=PANEL, fieldbackground=PANEL,
+                foreground=TEXT, bordercolor=LINE, lightcolor=LINE, darkcolor=LINE,
+                borderwidth=0,
+            )
+            style.map(
+                "Firmware.Treeview", background=[("selected", "#354c41")],
+                foreground=[("selected", ACCENT)],
+            )
+            for orientation in ("Vertical", "Horizontal"):
+                style.configure(
+                    f"Firmware.{orientation}.TScrollbar",
+                    background=LINE, troughcolor=PANEL, bordercolor=PANEL,
+                    lightcolor=LINE, darkcolor=LINE, arrowcolor=TEXT, borderwidth=0,
+                )
+                style.map(
+                    f"Firmware.{orientation}.TScrollbar",
+                    background=[("active", "#52625c")],
+                )
+            self.save = ttk.Button(
+                controls, text="Save sketch", command=self.save_sketch, state="disabled"
+            )
+            self.save.pack(side="left", before=self.run, padx=(0, 8))
+            body = ttk.Panedwindow(self.host, orient="horizontal")
+            body.pack(fill="both", expand=True)
+            sidebar = ttk.Frame(body, width=215, padding=(8, 5))
+            editor = ttk.Frame(body)
+            body.add(sidebar, weight=0)
+            body.add(editor, weight=1)
+            ttk.Label(sidebar, text="Microcontrollers").pack(anchor="w", pady=(0, 6))
+            self.files = ttk.Treeview(
+                sidebar, show="tree", selectmode="browse", style="Firmware.Treeview"
+            )
+            file_scroll = ttk.Scrollbar(
+                sidebar, command=self.files.yview, style="Firmware.Vertical.TScrollbar"
+            )
+            file_scroll.pack(side="right", fill="y")
+            self.files.configure(yscrollcommand=file_scroll.set)
+            self.files.pack(fill="both", expand=True)
+            self.files.column("#0", width=205, minwidth=120)
+            self.files.bind("<<TreeviewSelect>>", self.select_file)
+            self.file_paths = {}
+            scrollbar = ttk.Scrollbar(editor, style="Firmware.Vertical.TScrollbar")
+            scrollbar.pack(side="right", fill="y")
+            self.buffer = tk.Text(
+                editor, bg="#1e1e1e", fg="#edf2ed", insertbackground="#edf2ed",
+                selectbackground="#354c41", font=("Menlo", self.font_size), padx=12, pady=10,
+                borderwidth=0, highlightthickness=1, highlightbackground=LINE,
+                highlightcolor=FIELD,
+                undo=True, wrap="none", state="disabled", yscrollcommand=scrollbar.set,
+            )
+            self.buffer.pack(fill="both", expand=True)
+            scrollbar.configure(command=self.buffer.yview)
+            horizontal = ttk.Scrollbar(
+                editor, orient="horizontal", command=self.buffer.xview,
+                style="Firmware.Horizontal.TScrollbar",
+            )
+            horizontal.pack(fill="x")
+            self.buffer.configure(xscrollcommand=horizontal.set)
+            root = self.winfo_toplevel()
+            for shortcut, action in (
+                ("<Command-s>", self.save_sketch),
+                ("<Command-equal>", lambda: self.zoom(1)),
+                ("<Command-plus>", lambda: self.zoom(1)),
+                ("<Command-minus>", lambda: self.zoom(-1)),
+            ):
+                self.shortcuts[shortcut] = root.bind(
+                    shortcut, lambda _event, action=action: self.ide_shortcut(action), add="+"
+                )
+            for token, color in TOKEN_COLORS.items():
+                self.buffer.tag_configure(token, foreground=color)
+            self.buffer.tag_raise("sel")
+            self.buffer.bind("<<Modified>>", self.buffer_changed)
         self.host.bind("<Map>", lambda _: self.after_idle(self.activate))
         self.host.bind("<Configure>", self.resize)
-        self.poll_timer = self.after(200, self.poll)
+        self.poll_job = self.after(200, self.poll)
+        self.bind("<Destroy>", self.destroyed)
 
-    def destroy(self):
-        self.after_cancel(self.poll_timer)
-        self.close()
-        super().destroy()
+    def zoom(self, delta):
+        self.font_size = min(32, max(8, self.font_size + delta))
+        self.buffer.configure(font=("Menlo", self.font_size))
+        self.zoom_out.configure(state="disabled" if self.font_size == 8 else "normal")
+        self.zoom_in.configure(state="disabled" if self.font_size == 32 else "normal")
+        return "break"
+
+    def destroyed(self, event):
+        if event.widget is not self:
+            return
+        if self.poll_job:
+            self.after_cancel(self.poll_job)
+            self.poll_job = None
+        root = self.winfo_toplevel()
+        for shortcut, binding in self.shortcuts.items():
+            root.unbind(shortcut, binding)
 
     def refresh(self):
         board = self.library.store.picks().get("board")
         if self.board != board:
+            if self.buffer is not None and not self.save_sketch():
+                return
+            if self.buffer is not None:
+                self.buffer.configure(state="normal")
+                self.buffer.delete("1.0", "end")
+                self.buffer.edit_reset()
+                self.buffer.edit_modified(False)
+                self.dirty = False
+                self.open_file = None
+                self.buffer.configure(state="disabled")
+                self.save.configure(state="disabled")
             self.close()
             self.attempted = False
             self.board = board
+            self.sketch = None
             self.note.set("Open the editor and save your sketch before testing." if board else "")
         self.target.configure(text=CATALOG[board]["name"] if board else "No microcontroller selected")
         self.details.configure(text=CATALOG[board]["specs"]["Processor"] if board else
                                "Choose a board in the library and add it to your assembly.")
-        if self.process or not board:
+        if self.buffer is not None or self.process or not board:
             self.open.pack_forget()
         else:
             self.open.pack(side="left", before=self.run, padx=(0, 8))
+        if self.buffer is not None:
+            self.refresh_files()
         if board and self.winfo_ismapped() and not self.attempted:
             self.after_idle(self.activate)
-        self.run.configure(state="normal" if board and self.hwnd and not self.busy else "disabled")
+        self.run.configure(state="normal" if board and not self.busy else "disabled")
 
     def activate(self):
-        if self.board and self.winfo_ismapped() and not self.attempted:
+        if not self.winfo_ismapped():
+            return
+        if self.board and not self.attempted:
             self.launch()
+        elif self.buffer is not None:
+            self.refresh_files()
 
     def close(self):
         if self.hwnd:
@@ -179,19 +345,148 @@ class EditorPane(ttk.Frame):
             self.process.terminate()
         self.process = self.hwnd = None
 
+    def sketches_root(self):
+        project = getattr(self.library, "project", None)
+        if project:
+            return project.sketch_folder("").resolve()
+        return (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PID Payloads" / "sketches").resolve()
+
+    def prepare_sketch(self):
+        """The active board's working sketch."""
+        folder = self.sketches_root() / self.board
+        folder.mkdir(parents=True, exist_ok=True)
+        self.sketch = folder / "Robot.ino"
+        if not self.sketch.exists():
+            asset = self.library.store.asset(self.board, "source")
+            self.sketch.write_bytes(asset[1] if asset else
+                                    (ROOT / "examples/RangeControl/RangeControl.ino").read_bytes())
+        return self.sketch
+
+    def refresh_files(self):
+        root = self.sketches_root()
+        folders = {
+            path.name: path for path in root.iterdir()
+            if path.is_dir() and not path.is_symlink() and not path.name.startswith(".")
+        } if root.is_dir() else {}
+        if self.board:
+            folders.setdefault(self.board, root / self.board)
+        self.files.delete(*self.files.get_children())
+        self.file_paths.clear()
+        for board, folder in sorted(folders.items()):
+            title = CATALOG.get(board, {}).get("name", board)
+            if board == self.board:
+                title += " (active)"
+            node = self.files.insert("", "end", text=title, open=True)
+            parents = {folder: node}
+            for path in sorted(folder.rglob("*")):
+                if path.is_symlink() or path.parent not in parents or path.name.startswith("."):
+                    continue
+                parent = parents[path.parent]
+                if path.is_dir():
+                    parents[path] = self.files.insert(parent, "end", text=path.name)
+                elif path.is_file() and path.suffix.lower() in SOURCE_SUFFIXES:
+                    item = self.files.insert(parent, "end", text=path.name)
+                    self.file_paths[item] = path
+                    if path == self.open_file:
+                        self.files.selection_set(item)
+                        self.files.see(item)
+
+    def select_file(self, _event):
+        path = next((self.file_paths.get(item) for item in self.files.selection()), None)
+        if path is None or path == self.open_file or not self.save_sketch():
+            return
+        try:
+            self.load_sketch(path)
+        except (OSError, UnicodeError) as err:
+            self.note.set(f"Couldn't open {path.name}: {err}")
+
+    def highlight(self):
+        text = self.buffer.get("1.0", "end-1c")
+        for token in TOKEN_COLORS:
+            self.buffer.tag_remove(token, "1.0", "end")
+        spans = {token: [] for token in TOKEN_COLORS}
+        for match in ARDUINO_TOKENS.finditer(text):
+            spans[match.lastgroup].extend(
+                (f"1.0+{match.start()}c", f"1.0+{match.end()}c")
+            )
+        for token, indices in spans.items():
+            if indices:
+                self.buffer.tag_add(token, *indices)
+
+    def buffer_changed(self, _event):
+        if self.buffer.edit_modified():
+            self.dirty = True
+            self.buffer.edit_modified(False)
+            self.highlight()
+
+    def load_sketch(self, path):
+        text = path.read_text(encoding="utf-8")
+        self.buffer.configure(state="normal")
+        self.buffer.delete("1.0", "end")
+        self.buffer.insert("1.0", text)
+        self.buffer.edit_reset()
+        self.buffer.edit_modified(False)
+        self.open_file = path
+        self.dirty = False
+        self.highlight()
+        self.save.configure(state="normal")
+        self.note.set(f"Editing {path.name}  ·  ⌘S to save")
+        self.buffer.focus_set()
+
+    def save_sketch(self):
+        if self.buffer is None or not (self.dirty or self.buffer.edit_modified()):
+            return True
+        try:
+            with tempfile.TemporaryDirectory(dir=self.open_file.parent, prefix=".pid-save-") as folder:
+                path = Path(folder) / self.open_file.name
+                path.write_text(self.buffer.get("1.0", "end-1c"), encoding="utf-8")
+                path.replace(self.open_file)
+        except OSError as err:
+            self.note.set(f"Couldn't save sketch: {err}")
+            return False
+        self.buffer.edit_modified(False)
+        self.dirty = False
+        self.note.set(f"Saved {self.open_file.name}")
+        return True
+
+    def ide_shortcut(self, action):
+        if self.master.select() == str(self):
+            action()
+            return "break"
+        return None
+
+    def open_external(self):
+        """Open the sketch in a separate VS Code window on Linux."""
+        code = shutil.which("code")
+        if not code:
+            self.note.set(f"Install VS Code (with its 'code' command) to edit the sketch, or edit {self.sketch} in any editor.")
+            self.refresh()
+            return
+        try:
+            subprocess.Popen([code, "--new-window", str(self.sketch)])
+        except OSError as err:
+            self.note.set(str(err))
+        else:
+            self.note.set(f"VS Code opened in its own window. Save, then Run in MuJoCo.  ·  {self.sketch}")
+        self.refresh()
+
     def launch(self):
         if self.process or not self.board:
             return
         self.attempted = True
         try:
+            if self.buffer is not None:
+                path = self.prepare_sketch()
+                if self.open_file is None:
+                    self.load_sketch(path)
+                self.refresh_files()
+                return
+            if os.name != "nt":
+                self.prepare_sketch()
+                self.open_external()
+                return
             exe = code_executable()
-            folder = Path(os.environ["LOCALAPPDATA"]) / "PID Payloads" / "sketches" / self.board
-            folder.mkdir(parents=True, exist_ok=True)
-            self.sketch = folder / "Robot.ino"
-            if not self.sketch.exists():
-                asset = self.library.store.asset(self.board, "source")
-                self.sketch.write_bytes(asset[1] if asset else
-                                        (ROOT / "examples/RangeControl/RangeControl.ino").read_bytes())
+            self.prepare_sketch()
             profile = tempfile.mkdtemp(prefix="pid-vscode-")
             user = Path(profile) / "User"
             user.mkdir()
@@ -231,10 +526,12 @@ class EditorPane(ttk.Frame):
             fit_window(self.hwnd, self.host)
 
     def poll(self):
+        if not self.winfo_exists():  # the project was closed
+            return
         if self.process and self.process.poll() is not None:
             self.process = self.hwnd = None
             self.refresh()
-        if self.process and not self.hwnd:
+        if self.process and not self.hwnd and os.name == "nt":
             try:
                 self.hwnd = embed_window(self.process.pid, self.host)
                 if not self.hwnd and time.monotonic() >= self.deadline:
@@ -250,6 +547,10 @@ class EditorPane(ttk.Frame):
                 self.refresh()
         while not self.events.empty():
             kind, message = self.events.get_nowait()
+            if kind == "compiled":
+                self.busy = False
+                self.run_compiled(*message)
+                continue
             if kind in ("done", "error"):
                 self.busy = False
                 self.refresh()
@@ -258,37 +559,73 @@ class EditorPane(ttk.Frame):
                 messagebox.showerror("Firmware test failed", message, parent=self)
             else:
                 self.note.set(message)
-        self.poll_timer = self.after(200, self.poll)
+        self.poll_job = self.after(200, self.poll)
 
     def test(self):
+        """Compile the saved sketch, attach it to this project, and run it in the Simulation tab."""
         cli = shutil.which("arduino-cli")
         store = self.library.store
-        simulation = self.library.simulation
         if not cli:
-            self.note.set("Install Arduino CLI and the arduino:avr core to compile the sketch.")
+            install = ("brew install arduino-cli" if sys.platform == "darwin" else "install Arduino CLI")
+            self.note.set(f"Compiling needs Arduino CLI: {install}, then  arduino-cli core install arduino:avr")
             return
         if not store.picks().get("sensor"):
             self.note.set("Add the range sensor to your assembly before testing.")
             return
+        if not self.save_sketch():
+            return
+        try:
+            path = self.sketch or self.prepare_sketch()
+            sketch = path.read_bytes()
+            companions = {
+                source.relative_to(path.parent): source.read_bytes()
+                for source in path.parent.rglob("*")
+                if source != path and not source.is_symlink() and source.is_file()
+                and source.suffix.lower() in SOURCE_SUFFIXES
+            }
+            fqbn = json.loads(store.asset(self.board, "model")[1])["fqbn"]
+        except (ValueError, OSError, KeyError, TypeError) as err:
+            self.note.set(str(err))
+            return
+        simulation = self.library.simulation
         if not self.library.save_bindings() or not simulation.prepare_robot(select_tab=False):
             self.note.set(simulation.info.get())
             return
-        temp = None
-        try:
-            sketch = self.sketch.read_bytes()
-            fqbn = json.loads(store.asset(self.board, "model")[1])["fqbn"]
+        if self.library.project:
+            worker, args = compile_sketch, (sketch, fqbn, cli, self.events, companions)
+        else:
             temp = tempfile.TemporaryDirectory(prefix="pid-test-")
-            folder = Path(temp.name)
-            robot = simulation.doc.snapshot(folder / "scene") if simulation.doc else None
-            with closing(sqlite3.connect(folder / "workspace.sqlite3")) as snapshot:
-                store.db.backup(snapshot)
-            threading.Thread(target=simulate, daemon=True,
-                             args=(temp, robot, sketch, self.board, fqbn, cli, self.events)).start()
-        except (ValueError, OSError, sqlite3.Error, RuntimeError) as err:
-            if temp:
+            try:
+                folder = Path(temp.name)
+                robot = simulation.doc.snapshot(folder / "scene") if simulation.doc else None
+                with closing(sqlite3.connect(folder / "workspace.sqlite3")) as snapshot:
+                    store.db.backup(snapshot)
+            except (ValueError, OSError, sqlite3.Error, RuntimeError) as err:
                 temp.cleanup()
-            self.note.set(str(err))
-            return
+                self.note.set(str(err))
+                return
+            worker, args = simulate, (temp, robot, sketch, self.board, fqbn, cli, self.events, companions)
         self.busy = True
         self.refresh()
         self.note.set("Compiling saved sketch for " + fqbn)
+        threading.Thread(target=worker, daemon=True, args=args).start()
+
+    def run_compiled(self, sketch, firmware):
+        """Back on the UI thread: attach the new build and run it on the robot in Simulation."""
+        store = self.library.store
+        try:
+            with tempfile.TemporaryDirectory(prefix="pid-build-") as temp:
+                source, hexfile = Path(temp) / "Robot.ino", Path(temp) / "Robot.ino.hex"
+                source.write_bytes(sketch)
+                hexfile.write_bytes(firmware)
+                store.attach(self.board, "source", source)
+                store.attach(self.board, "firmware", hexfile)
+        except (ValueError, OSError, sqlite3.Error) as err:
+            self.note.set(f"Built, but couldn't attach the firmware: {err}")
+            self.refresh()
+            return
+        self.note.set("Firmware built and attached. Running in the Simulation tab.")
+        self.refresh()
+        sim = self.library.simulation
+        self.library.tabs.select(sim)
+        sim.run_on_robot()
