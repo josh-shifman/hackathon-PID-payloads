@@ -11,6 +11,8 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from project_export import add_project
+
 ROOT = Path(__file__).resolve().parent
 CATALOG = {c["id"]: c for c in json.loads((ROOT / "catalog.json").read_text("utf-8"))}
 DEFAULT_BINDINGS = {
@@ -152,12 +154,23 @@ class Workspace:
         ).fetchone()
         return dict(DEFAULT_BINDINGS) if row is None else json.loads(row[0])
 
-    def save_bindings(self, values):
+    def scene_target(self):
+        row = self.db.execute(
+            "SELECT value FROM settings WHERE key='target'"
+        ).fetchone()
+        return row[0] if row else "bench"
+
+    def save_bindings(self, values, target=None):
         with self.db:
             self.db.execute(
                 "INSERT OR REPLACE INTO settings VALUES ('bindings',?)",
                 (json.dumps(checked_bindings(values)),),
             )
+
+            if target is not None:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO settings VALUES ('target',?)", (target,)
+                )
 
     def asset(self, part_id, role):
         row = self.db.execute(
@@ -182,7 +195,7 @@ class Workspace:
                 (part_id, role, path.name, data),
             )
 
-    def load_example(self):
+    def load_example(self, target="bench"):
         folder = ROOT / "examples" / "RangeControl"
         files = []
         for role, name in (
@@ -200,13 +213,22 @@ class Workspace:
                 "DELETE FROM files WHERE part IN ('uno-r3','hc-sr04') AND role='model'"
             )
             self.db.executemany("INSERT OR REPLACE INTO files VALUES (?,?,?,?)", files)
-            values = dict(DEFAULT_BINDINGS, actuator="probe_target")
+            self.db.execute(
+                "INSERT OR REPLACE INTO settings VALUES ('target',?)", (target,)
+            )
+            values = dict(
+                DEFAULT_BINDINGS,
+                actuator="gripper" if target == "so101" else "probe_target",
+            )
             self.db.execute(
                 "INSERT OR REPLACE INTO settings VALUES ('bindings',?)",
                 (json.dumps(values),),
             )
 
-    def export(self, destination):
+    def export(self, destination, target=None):
+        target = target or self.scene_target()
+        if target not in {"bench", "so101"}:
+            raise ValueError("Unknown export scene.")
         # A transaction keeps configuration and assets consistent across multiple app windows.
         with self.db:
             self.db.execute("BEGIN")
@@ -222,6 +244,11 @@ class Workspace:
                 )
             manifest = {
                 "schema_version": 1,
+                "scene": target,
+                "engine": {
+                    "cpu": "avr8js@0.21.1",
+                    "sensor": "PICSimLab HC-SR04 @ cbc638a5",
+                },
                 "bindings": bindings,
                 "components": {},
                 "pwm_mapping": "linear_duty_to_actuator_ctrlrange",
@@ -249,12 +276,14 @@ class Workspace:
                                 "site", bindings["site"]
                             )
                             body = ET.tostring(root, encoding="utf-8")
+                            fragment = body
                         member = f"{kind}/{role}/{name}"
                         bundle.writestr(member, body)
                         entry["assets"][role] = {
                             "path": member,
                             "sha256": hashlib.sha256(body).hexdigest(),
                         }
+                add_project(bundle, manifest, fragment, target)
                 bundle.writestr("manifest.json", json.dumps(manifest, indent=2))
         with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as tmp:
             temp = Path(tmp.name)

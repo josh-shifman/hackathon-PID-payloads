@@ -75,7 +75,7 @@ class Library:
         footer.pack(side="bottom", fill="x", pady=(10, 0))
         ttk.Button(
             footer,
-            text="Export simulation bundle…",
+            text="Export MuJoCo project…",
             style="Primary.TButton",
             command=self.export,
         ).pack(side="right")
@@ -150,23 +150,25 @@ class Library:
         if not count:
             label(self.items, "No matching components", 10, RAIL_TEXT).pack(anchor="w")
 
-    def load_example(self):
+    def load_example(self, target="bench"):
+        title = "SO-101 arm" if target == "so101" else "Sensor bench"
         if not messagebox.askyesno(
-            "Load bench example",
-            "Use the Uno, HC-SR04, example firmware and bench bindings? This replaces the current assembly, its bindings and any customised files for these two parts.",
+            "Load " + title,
+            f"Load the {title} with the Uno, HC-SR04 and example firmware? This replaces the current assembly, its bindings and any customised files for these two parts.",
             parent=self.root,
         ):
             return
         try:
-            self.store.load_example()
+            self.store.load_example(target)
         except (OSError, ValueError, sqlite3.Error) as err:
             messagebox.showerror("Could not load example", str(err), parent=self.root)
             return
         for key, value in self.store.bindings().items():
             self.binding_fields[key].set(value)
+        self.scene.set(title)
         self.inspect("uno-r3")
-        self.tabs.select(1)
-        self.status.set("Bench example ready to export")
+        self.tabs.select(2)
+        self.status.set(title + " ready to export")
 
     def inspect(self, key):
         self.part_id = key
@@ -188,6 +190,11 @@ class Library:
                 else "Choose " + title.lower()
             )
             label(self.assembly, name, 10, "#bed5c5").pack(anchor="w")
+        ttk.Button(
+            self.assembly,
+            text="Load SO-101 example…",
+            command=lambda: self.load_example("so101"),
+        ).pack(anchor="w", pady=(10, 0))
         ttk.Button(
             self.assembly, text="Load bench example…", command=self.load_example
         ).pack(anchor="w", pady=(10, 0))
@@ -303,6 +310,26 @@ class Library:
             wraplength=470,
             justify="left",
         ).pack(anchor="w", pady=(4, 12))
+        label(frame, "Export scene", 10).pack(anchor="w")
+        self.scene = tk.StringVar(
+            value="SO-101 arm"
+            if self.store.scene_target() == "so101"
+            else "Sensor bench"
+        )
+        scenes = ttk.Combobox(
+            frame,
+            textvariable=self.scene,
+            state="readonly",
+            values=("Sensor bench", "SO-101 arm"),
+        )
+        scenes.pack(anchor="w", pady=(2, 6))
+
+        def change_scene(event):
+            self.binding_fields["actuator"].set(
+                "gripper" if self.scene.get() == "SO-101 arm" else "probe_target"
+            )
+
+        scenes.bind("<<ComboboxSelected>>", change_scene)
         values = self.store.bindings()
         for key, title in (
             ("site", "Sensor mount site"),
@@ -322,7 +349,8 @@ class Library:
     def save_bindings(self):
         try:
             self.store.save_bindings(
-                {k: v.get().strip() for k, v in self.binding_fields.items()}
+                {k: v.get().strip() for k, v in self.binding_fields.items()},
+                "so101" if self.scene.get() == "SO-101 arm" else "bench",
             )
         except (ValueError, sqlite3.Error) as err:
             messagebox.showerror("Check robot bindings", str(err), parent=self.root)
@@ -349,16 +377,22 @@ class Library:
         filename = filedialog.asksaveasfilename(
             parent=self.root,
             defaultextension=".zip",
-            initialfile="robot-assembly.zip",
+            initialfile=(
+                "SO-101" if self.scene.get() == "SO-101 arm" else "Sensor bench"
+            )
+            + " MuJoCo.zip",
             filetypes=[("Simulation bundle", "*.zip")],
         )
         if filename:
             try:
-                self.store.export(Path(filename))
+                self.store.export(
+                    Path(filename),
+                    "so101" if self.scene.get() == "SO-101 arm" else "bench",
+                )
             except (OSError, ValueError, sqlite3.Error, ParseError) as err:
                 messagebox.showerror("Export failed", str(err), parent=self.root)
                 return
-            self.status.set("Exported " + Path(filename).name)
+            self.status.set("Extract the ZIP and open Run simulation.cmd")
 
 
 def main():

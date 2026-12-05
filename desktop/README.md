@@ -1,51 +1,31 @@
 # PID Payloads component library
 
-A native Windows workspace for selecting robot hardware, keeping model files with the right part, and packaging a reproducible assembly for a local simulation runner.
+Launch **PID Component Library.exe** or double-click **Launch Component Library.cmd** in the checkout (Python 3.10+ with Tk). Choose **Load SO-101 example**, confirm, and click **Export MuJoCo project**. Extract the entire ZIP. **Run simulation.cmd** opens the native MuJoCo viewer and executes the selected Uno firmware. **scene.xml** also opens directly in the stock MuJoCo viewer for geometry and physics inspection.
 
-## Try the bench in a minute
+## What to try
 
-Double-click **Launch Component Library.cmd** at the repository root with Python 3.10+ and Tk installed, or open the packaged **PID Component Library.exe**. Choose **Load bench example**, confirm, then **Export simulation bundle**. The example includes a real Uno application image built from the supplied Arduino sketch. The sample MJCF scene is `desktop/examples/bench.xml` in the checkout. Only hardware documentation links open a browser.
+Press **N** in the running firmware viewer to put the orange target 10 cm along the sensor ray. Press **F** for 47 cm. The bundled Arduino sketch measures the virtual HC-SR04 echo and changes its PWM command at 20 cm. On the SO-101 preset, this changes the gripper position. The bench preset uses a linear probe. Targets are placed relative to the ray at the time of the keypress.
 
-## Assemble your own robot configuration
+## Bring your own firmware
 
-1. Select **Arduino Uno R3** in the library and choose **Add to assembly**. Repeat for **HC-SR04**. The overview gives the component revision, interface, electrical and timing specifications, source, and modelling assumptions.
-2. Open **Models & firmware** on the board. Attach your optional single-file `.ino` sketch first. Select **Arduino Uno** and **Arduino AVR Boards** in Arduino IDE, then **Sketch → Export Compiled Binary**. Attach the application `.hex` from the build output. Choose the file without `with_bootloader` in its name. Multi-file sketches and libraries can be compiled externally and the linked HEX attached directly. An Intel HEX file has no reliable board identity field. Select the Uno target when building.
-3. The workspace copies files into SQLite, so moving your originals is fine. Changing the attached source clears its previous binary. Export requires a binary. The app cannot establish that an externally built HEX came from the attached source.
-4. Open **Robot bindings**. Set the MJCF **site** and **actuator** names exactly as written in your teammate’s robot. The trigger, echo and command pins must match the sketch. The example uses D7, D8 and D9. For the supplied bench use `library_range_site` and `probe_target`. Save the bindings.
-5. Export the ZIP. The robot model stays with the simulation project. The bundle contains a versioned manifest, board profile, configured sensor fragment, compiled image and any attached source. Asset paths are relative to the ZIP root and include SHA-256 hashes.
+1. Add an Arduino Uno R3 and HC-SR04 to the assembly. **Models & firmware** shows their included profiles and offers replacement imports. The Uno takes a compatible JSON configuration, and the sensor takes a single site-mounted MJCF rangefinder fragment.
+2. Build with **Arduino Uno** selected in Arduino IDE. Choose **Sketch → Export Compiled Binary**. In the desktop app attach optional .ino source first and then the application .hex without the bootloader. Editing the attached source clears its previous binary. Source filenames and checksums travel with the export.
+3. Under **Robot bindings**, select **SO-101 arm** or **Sensor bench**. Specify distinct trigger, echo and PWM pins matching your sketch. The starter uses D7, D8 and D9. For the SO-101, choose one of its position actuators. The default drives the gripper. Duty zero commands its lower position limit.
+4. Export again after changing a component or firmware. Model files and imported firmware persist in %LOCALAPPDATA%\PID Payloads\library.sqlite3.
 
-The desktop workspace is at `%LOCALAPPDATA%\PID Payloads\library.sqlite3`. Component defaults live in `desktop/catalog.json` and `desktop/models/`. The database teammate can replace the Workspace implementation while retaining the exported schema.
+## Handoff to the simulator team
 
-## Where the models and tools come from
+Each export includes scene.xml, relative robot meshes where applicable, pid_range.xml, the versioned assembly manifest, board profile, selected firmware, local runner, source revisions and licenses. The Windows binary release also includes a standalone MuJoCo Runner.exe. Double-click Run simulation.cmd or run it with --headless --seconds 0.5 for telemetry. Source-only exports use Python with mujoco and Node.js on PATH. The simulation vendors AVR8js and the compiled sensor, so npm install is unnecessary.
 
-| Part | Included locally | Upstream resource |
-|---|---|---|
-| Uno R3 | `models/uno.json` declares the ATmega328P, 16 MHz clock, flash size and build target. Import a compatible JSON profile under the board’s **Models & firmware** tab. | [Arduino board specs and pinout](https://docs.arduino.cc/hardware/uno-rev3/). For the CPU runtime, the integration teammate can install `npm install avr8js` in their Node adapter project. [AVR8js](https://github.com/wokwi/avr8js) |
-| HC-SR04 | `models/rangefinder.xml` is the supplied MJCF simulation fragment. It needs no download. A custom fragment can be imported on the sensor’s tab. See the bundled XML for the supported shape. | [Wokwi trigger and echo timing](https://docs.wokwi.com/parts/wokwi-hc-sr04) and [MuJoCo rangefinder reference](https://mujoco.readthedocs.io/en/stable/XMLreference.html#sensor-rangefinder). Wokwi’s page documents the device behaviour. |
-| Firmware | `examples/RangeControl/` contains matching source and a compiled HEX. The example changes a position command when range crosses 20 cm or the sensor times out. | [Arduino IDE download](https://www.arduino.cc/en/software/) and [Arduino CLI compile flags](https://docs.arduino.cc/arduino-cli/commands/arduino-cli_compile/). Rebuild with `arduino-cli compile --fqbn arduino:avr:uno --output-dir build desktop/examples/RangeControl` from the checkout after installing the AVR core. Bundled HEX built with Arduino AVR Boards 1.8.8 and AVR GCC 16.2. [Arduino core source and licensing](https://github.com/arduino/ArduinoCore-avr) |
+To connect a different robot, create a site whose local +Z points along the measurement direction, add the exported pid_range.xml include, and configure an existing finite-range actuator. Pass --scene PATH to the runner. The default exported scenes already contain the site, hardware mount, rangefinder and actuator. All SO-101 meshes and relative file paths travel with the export.
 
-## MuJoCo handoff
+## Implementation and verification
 
-Install `mujoco` in the simulation team's Python environment. From the checkout run:
+* core.py stores components and bindings. project_export.py generates scene XML and packages assets. The UI uses these APIs without importing MuJoCo.
+* bridge.py samples the mounted rangefinder and advances physics. runtime/run_sim.py keeps the emulator process alive and updates the viewer. runtime/mcu.cjs executes actual AVR instructions, three hardware timers and digital GPIO at the virtual Uno clock rate.
+* The sensor is the upstream PICSimLab HC-SR04 Process method compiled to WebAssembly. A host adapter replaces PICSimLab’s distance slider with the MuJoCo measurement. Its source, rebuild script and license ship with the app. The simulation approximates acoustics with one ray and has no physical calibration.
+* Only the wired digital sensor and PWM actuator path is supported. Sketches relying on serial, I²C, ADC, extra peripherals or other boards require adapters.
 
-```powershell
-python desktop/bridge.py path/to/assembly.zip desktop/examples/bench.xml
-```
+Run python -m unittest discover -s desktop -v from the repository root. The integration test runs the compiled sketch under AVR8js on the bench and the SO-101, changes target distance, and checks PWM, joint movement, echo counts and elapsed MCU cycles. Install Python MuJoCo and Node for those checks.
 
-The supplied bench with the default example bindings should report **0.4700 m**. To use the SO-101, add a named site to the desired robot body, point its local +Z axis towards the target, and put `<include file="pid_range.xml"/>` under the scene’s `<mujoco>` root. The bridge supplies those XML bytes from the exported bundle using MuJoCo’s virtual file system. Choose one existing finite-range actuator by name. This example maps one PWM channel to its control range. On a position actuator the endpoints are positions. Duty zero requests the lower endpoint; it does not release the joint or stop its motor. Check the joint limits, actuator semantics and units when you choose the real mapping.
-
-`bridge.py` provides the physics half and a `FirmwareRuntime.advance(seconds, echo_width_us)` protocol. To wire the CPU half:
-
-1. Call `read_bundle()`. Initialise AVR8js with the board profile, decode Intel HEX records into AVR program memory, and configure GPIO and timers. Pass the manifest’s trigger, echo and PWM pins to the runtime. AVR8js can run locally in Node. A persistent Node process can talk to Python through pipes.
-2. Construct `RobotBridge(scene, manifest, assets)`. Each `step(runtime)` samples the range along the mounted ray. A valid 47 cm measurement supplies a 2,726 µs echo width. Outside the supported range, it supplies no echo.
-3. In the runtime, detect a valid TRIG pulse, schedule the ECHO edges on the emulator clock, and run the AVR instructions and timers for the physics interval. Carry pending edges and fractional cycle budget across calls. Keep the last completed PWM measurement between ticks. At a 2 ms step and 16 MHz, the budget is 32,000 cycles. Events shorter than 2 ms must still occur inside the emulator.
-4. Return PWM duty in [0, 1]. The bridge maps this to the actuator’s configured control range, writes the control, and calls `mj_step`. The next measurement reflects the resulting robot motion. [MuJoCo simulation loop](https://mujoco.readthedocs.io/en/stable/programming/simulation.html)
-
-The check command compiles the scene, checks bindings, verifies asset hashes and reads the sensor. The physics regression test injects a test duty and verifies joint motion. Running uploaded firmware in closed loop requires the emulator host above. The sensor profile is an ideal single-ray timing approximation. No physical HC-SR04 calibration or SO-101 scene validation was performed.
-
-## Extension points and checks
-
-- **Catalogue** — Add hardware metadata, version, specs, references and a default model in the catalogue. The UI generates the list and spec table. A different MCU family or sensor protocol also needs an appropriate validator, model and runtime mapping.
-- **Storage** — The UI calls Workspace methods for selections, assets, bindings and export. Keep file associations keyed by component and role. Add a schema version for incompatible bundle changes.
-- **Simulation** — The desktop code has no MuJoCo dependency. The physics adapter and MCU runtime can be developed and tested independently with the bench scene.
-- **Verification** — Run `python -m unittest discover -s desktop -v` from the repository root. Tk needs a desktop session. Installing MuJoCo enables the physics test. Tests create temporary workspaces.
+[AVR8js source](https://github.com/wokwi/avr8js) · [PICSimLab sensor source](https://github.com/lcgamboa/picsimlab/blob/cbc638a5f92a3e22282e077288222c6464e6a06f/src/parts/input_hcsr04.cc) · [SO-101 source model](https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/robotstudio_so101) · [Arduino IDE](https://www.arduino.cc/en/software/)

@@ -11,7 +11,7 @@ from xml.etree import ElementTree as ET
 
 
 class FirmwareRuntime(Protocol):
-    """A team-supplied MCU host, already loaded with the bundle's firmware."""
+    """An MCU host, already loaded with the bundle's firmware."""
 
     def advance(self, seconds: float, echo_width_us: float | None) -> float:
         """Advance virtual time. On valid TRIG, schedule ECHO of supplied width.
@@ -32,6 +32,23 @@ def read_bundle(path):
                 if hashlib.sha256(body).hexdigest() != entry["sha256"]:
                     raise ValueError(f"{kind} {role} checksum mismatch.")
                 assets[kind, role] = body
+    return manifest, assets
+
+
+def read_project(root):
+    root = root.resolve()
+    manifest = json.loads((root / "manifest.json").read_text("utf-8"))
+    if manifest["schema_version"] != 1:
+        raise ValueError("Unsupported project schema.")
+    assets = {}
+    for kind, component in manifest["components"].items():
+        for role, entry in component["assets"].items():
+            path = (root / entry["path"]).resolve()
+            path.relative_to(root)
+            body = path.read_bytes()
+            if hashlib.sha256(body).hexdigest() != entry["sha256"]:
+                raise ValueError(f"{kind} {role} checksum mismatch.")
+            assets[kind, role] = body
     return manifest, assets
 
 
@@ -67,14 +84,18 @@ class RobotBridge:
         return float(self.data.sensordata[self.model.sensor_adr[self.range_id]])
 
     def step(self, firmware: FirmwareRuntime):
-        # Refresh derived quantities at the current pose before sampling.
+        def pulse_control(seconds, distance):
+            behavior = self.behavior
+            width = None
+            if behavior["min_m"] <= distance <= behavior["max_m"]:
+                width = distance * 100 * behavior["echo_us_per_cm"]
+            return firmware.advance(seconds, width)
+
+        self.physics_tick(pulse_control)
+
+    def physics_tick(self, control):
         self.mj.mj_forward(self.model, self.data)
-        distance = self.distance()
-        behavior = self.behavior
-        width = None
-        if behavior["min_m"] <= distance <= behavior["max_m"]:
-            width = distance * 100 * behavior["echo_us_per_cm"]
-        duty = firmware.advance(float(self.model.opt.timestep), width)
+        duty = control(float(self.model.opt.timestep), self.distance())
         if not math.isfinite(duty) or not 0 <= duty <= 1:
             raise ValueError("Firmware adapter returned an invalid PWM duty.")
         low, high = self.model.actuator_ctrlrange[self.actuator]
@@ -93,5 +114,5 @@ if __name__ == "__main__":
     bridge = RobotBridge(args.scene, config, files)
     print(f"Scene compiled. Initial sensor reading: {bridge.distance():.4f} m")
     print(
-        "Firmware image verified by checksum. Attach a FirmwareRuntime to advance the robot."
+        "Firmware image verified by checksum. Run the exported project to execute the firmware."
     )

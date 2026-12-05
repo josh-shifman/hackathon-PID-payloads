@@ -13,12 +13,12 @@
       "Memory": "32 KB flash · 2 KB SRAM",
       "Interfaces": "14 digital I/O · 6 analog inputs",
       "Firmware target": "arduino:avr:uno · Intel HEX",
-      "Runtime": "AVR8js · integration required"
+      "Runtime": "AVR8js 0.21.1 · 16 MHz"
     },
     "model": "models/uno.json",
     "source": "https://docs.arduino.cc/hardware/uno-rev3/",
     "reference": "Arduino board documentation",
-    "provenance": "Board specifications from Arduino. The bundled profile configures an emulator."
+    "provenance": "AVR8js executes the selected HEX with Uno GPIO and timers. Board specifications from Arduino."
   },
   {
     "id": "hc-sr04",
@@ -32,14 +32,14 @@
       "Model range": "0.02–4.00 m",
       "Interface": "5 V · VCC / TRIG / ECHO / GND",
       "Trigger": "High for at least 10 µs",
-      "Echo duration": "58 µs per centimetre",
+      "Echo duration": "≈58.07 µs/cm after a 200 µs delay",
       "Physics input": "MuJoCo site rangefinder",
       "Model fidelity": "Ideal ray · uncalibrated"
     },
     "model": "models/rangefinder.xml",
     "source": "https://docs.wokwi.com/parts/wokwi-hc-sr04",
     "reference": "Sensor timing reference",
-    "provenance": "Timing follows the Wokwi HC-SR04 reference. Single-ray approximation omits beam width and reflections.",
+    "provenance": "PICSimLab HC-SR04 pulse logic compiled to WebAssembly; MuJoCo supplies single-ray distance.",
     "behavior": {
       "min_m": 0.02,
       "max_m": 4.0,
