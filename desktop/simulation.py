@@ -93,6 +93,8 @@ class SimulationPanel(ttk.Frame):
         self.native_button = button(toolbar, "MuJoCo controls", self.toggle_native)
         self.native_button.pack(side="right")
         button(toolbar, "Camera", self.switch_camera).pack(side="right", padx=4)
+        button(toolbar, "Zoom +", lambda: self.zoom_by(1)).pack(side="right", padx=(3, 0))
+        button(toolbar, "Zoom −", lambda: self.zoom_by(-1)).pack(side="right")
         self.editor_buttons = [
             b for b in toolbar.winfo_children() if b != self.native_button
         ]
@@ -845,6 +847,14 @@ class SimulationPanel(ttk.Frame):
         self.last_tick = time.monotonic()
         self.play.configure(text="Pause" if self.playing else "Play")
 
+    def show_actuator(self, index):
+        self.app.tabs.select(self)
+        if self.runtime:
+            self.info.set("Firmware is controlling the robot. Open a physics-only scene for manual control.")
+            return
+        self.actuator.current(index)
+        self.select_actuator()
+
     def select_actuator(self):
         idx = self.actuator.current()
         if self.model.actuator_ctrllimited[idx]:
@@ -920,7 +930,10 @@ class SimulationPanel(ttk.Frame):
         return self.zoom_by(int(delta_y) / 36)
 
     def zoom_by(self, steps):
-        if self.model is not None and self.camera_id < 0 and steps:
+        if self.model is not None and steps:
+            if self.camera_id >= 0:
+                self.camera_id = -1
+                self.info.set("Free camera  ·  Drag to orbit. Scroll to zoom.")
             extent = self.model.stat.extent
             scale = math.exp(-0.12 * max(-8, min(8, steps)))
             self.camera.distance = max(
