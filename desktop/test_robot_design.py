@@ -209,7 +209,7 @@ class RobotDesignTest(unittest.TestCase):
                 editor.buffer.replace("1.0", "end-1c", source)
             else:
                 editor.sketch = folder / "Robot.ino"
-                editor.sketch.write_text(source, encoding="utf-8")
+                editor.sketch.write_bytes(source.encode("utf-8"))
             firmware = store.asset("uno-r3", "firmware")[1]
             resume_compile = threading.Event()
             observed = {}

@@ -163,6 +163,40 @@ class DesktopTests(unittest.TestCase):
                 root.destroy()
                 store.db.close()
 
+    def test_assembly_actions_and_simulation_list_stay_in_sync(self):
+        import tkinter as tk
+        from tkinter import ttk
+        from app import Library
+
+        def buttons(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, ttk.Button):
+                    yield child
+                yield from buttons(child)
+
+        with tempfile.TemporaryDirectory() as folder:
+            store = Workspace(Path(folder) / "assembly.sqlite")
+            root = tk.Tk()
+            try:
+                ui = Library(root, store)
+                for part in ("uno-r3", "hc-sr04"):
+                    ui.show_library(part)
+                    next(b for b in buttons(ui.detail) if b["text"] == "Add to simulation").invoke()
+                rows = ui.simulation.summary.get().splitlines()
+                self.assertEqual(len(rows), 2)
+                self.assertTrue(any("Arduino Uno R3" in row for row in rows))
+                ui.show_library("hc-sr04")
+                configure = next(b for b in buttons(ui.detail) if b["text"] == "Configure in simulation")
+                self.assertEqual([b["text"] for b in configure.master.pack_slaves()],
+                                 ["Configure in simulation", "Remove from assembly"])
+                configure.master.pack_slaves()[1].invoke()
+                self.assertNotIn("HC-SR04", ui.simulation.summary.get())
+                self.assertIn("Arduino Uno R3", ui.simulation.summary.get())
+                self.assertIn("Add to simulation", [b["text"] for b in buttons(ui.detail)])
+            finally:
+                root.destroy()
+                store.db.close()
+
     def test_normal_upload_export_flow(self):
         import tkinter as tk
 
