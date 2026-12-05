@@ -64,6 +64,9 @@ class Library:
         label(self.rail, "Find a component", 10, RAIL_TEXT).pack(anchor="w")
         search = ttk.Entry(self.rail, textvariable=self.query)
         search.pack(fill="x", pady=(5, 8))
+        ttk.Button(
+            self.rail, text="Browse online catalogue…", command=self.open_catalogue
+        ).pack(fill="x", pady=(0, 8))
         self.items = tk.Frame(self.rail, bg=RAIL)
         self.items.pack(fill="x")
         self.query.trace_add("write", lambda *_: self.catalog())
@@ -173,6 +176,16 @@ class Library:
     def inspect(self, key):
         self.part_id = key
         self.refresh()
+
+    def open_catalogue(self):
+        """The shared parts catalogue (same data as the website)."""
+        from catalogue_window import CatalogueWindow
+
+        def show_in_library(key):
+            self.inspect(key)
+            self.root.lift()
+
+        CatalogueWindow(self.root, local_ids=CATALOG, open_local=show_in_library)
 
     def refresh(self):
         self.catalog()

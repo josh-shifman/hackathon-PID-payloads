@@ -308,6 +308,7 @@ async function partPage(id) {
         part.description && h("p", {}, part.description),
         h("div", { class: "ctas", style: "justify-content:flex-start;margin-top:20px" },
           part.model_url && h("a", { class: "btn btn-primary", href: part.model_url }, "Download MuJoCo model"),
+          part.vendors.length > 0 && fetchPicturesButton(part),
           part.source && h("a", { class: "btn btn-ghost", href: part.source, target: "_blank", rel: "noopener noreferrer" }, part.reference || "Reference")))),
     h("div", { class: "panels" },
       h("div", { class: "panel" }, h("h2", {}, "Where to buy"), vendors(part)),
@@ -319,6 +320,31 @@ async function partPage(id) {
     reviewsPanel(part),
     isDummy(part) && h("p", { class: "note" }, "This is example data. Specs are typical values and prices are made up.")));
   window.scrollTo(0, 0);
+}
+
+function fetchPicturesButton(part) {
+  const button = h("button", {
+    class: "btn btn-ghost",
+    title: "Download the product photo from each shop link (works for product pages, not store searches)",
+    onclick: async () => {
+      button.disabled = true;
+      button.textContent = "Getting pictures…";
+      try {
+        const res = await fetch(`${API}/parts/${encodeURIComponent(part.id)}/images/from-vendors`, { method: "POST" });
+        const result = await res.json();
+        const got = result.added.length;
+        const skipped = result.failed.map((f) => `${f.vendor}: ${f.reason}`).join("\n");
+        alert(`${got ? `Added ${got} picture${got > 1 ? "s" : ""}.` : "No new pictures."}${skipped ? `\n\nSkipped:\n${skipped}` : ""}`);
+        await refreshParts();
+        partPage(part.id);
+      } catch {
+        button.disabled = false;
+        button.textContent = "Get pictures from shop links";
+        alert("Couldn't reach the server.");
+      }
+    },
+  }, "Get pictures from shop links");
+  return button;
 }
 
 function reviewsPanel(part) {
