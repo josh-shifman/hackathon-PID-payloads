@@ -134,7 +134,7 @@ def move_target(bridge, distance):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", type=Path, default=Path(__file__).resolve().parent)
+    parser.add_argument("--project", type=Path, default=Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent)
     parser.add_argument(
         "--scene",
         type=Path,

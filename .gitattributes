@@ -1,0 +1,3 @@
+# Preserve the exact exported bytes verified by manifest.json.
+"SO-101 MuJoCo demo/board/**" -text
+"SO-101 MuJoCo demo/sensor/**" -text
