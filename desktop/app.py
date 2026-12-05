@@ -10,6 +10,7 @@ from xml.etree.ElementTree import ParseError
 
 from core import CATALOG, ROOT, Workspace
 from illustration import draw
+from simulation import SimulationPanel
 
 PAPER, INK, MUTED, GREEN = "#f4f5ee", "#132d2a", "#4d655c", "#166149"
 RAIL, RAIL_TEXT = "#142e2b", "#e3f1e7"
@@ -107,6 +108,8 @@ class Library:
             self.pages[title] = page
         self.binding_fields = {}
         self.build_bindings()
+        self.simulation = SimulationPanel(self.tabs, self.store, self.save_bindings)
+        self.tabs.add(self.simulation, text="Simulation")
         self.refresh()
 
     @property
@@ -395,16 +398,23 @@ class Library:
             self.status.set("Extract the ZIP and open Run simulation.cmd")
 
 
-def main():
+def main(startup_scene=None):
     root = tk.Tk()
     directory = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PID Payloads"
     workspace = Workspace(directory / "library.sqlite3")
     try:
-        Library(root, workspace)
+        app = Library(root, workspace)
+        if startup_scene:
+            app.tabs.select(app.simulation)
+            root.after_idle(lambda: app.simulation.load(startup_scene, firmware=False))
         root.mainloop()
     finally:
         workspace.db.close()
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--scene", type=Path, help="Open an MJCF robot in the embedded viewer")
+    main(parser.parse_args().scene)

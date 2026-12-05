@@ -36,7 +36,7 @@ def sensor_mount(parent, name, pos, quat):
     )
 
 
-def add_project(bundle, manifest, fragment, target):
+def add_project(bundle, manifest, fragment, target, *, include_runner=True):
     bindings = manifest["bindings"]
     if target == "so101":
         robot = ROOT / "robots" / "so101"
@@ -109,5 +109,5 @@ def add_project(bundle, manifest, fragment, target):
             member = path.relative_to(ROOT).as_posix()
         bundle.write(path, member)
     packaged = ROOT / "bin" / "MuJoCo Runner.exe"
-    if packaged.is_file():
+    if include_runner and packaged.is_file():
         bundle.write(packaged, "MuJoCo Runner.exe", compress_type=zipfile.ZIP_STORED)

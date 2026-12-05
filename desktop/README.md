@@ -2,6 +2,14 @@
 
 Launch **PID Component Library.exe** or double-click **Launch Component Library.cmd** in the checkout (Python 3.10+ with Tk). Choose **Load SO-101 example**, confirm, and click **Export MuJoCo project**. Extract the entire ZIP. **Run simulation.cmd** opens the native MuJoCo viewer and executes the selected Uno firmware. **scene.xml** also opens directly in the stock MuJoCo viewer for geometry and physics inspection.
 
+## Simulate inside the app
+
+Open the **Simulation** tab. **Open robot XML** loads a local MuJoCo scene with its existing mesh paths. Press **Play**, select an actuator and drag its control slider to test the unmodified robot. Drag the viewport to orbit and scroll to zoom.
+
+**Run library preset** loads the current assembly, compiled firmware and bench or SO-101 scene. **Run assembly on robot** instead uses the XML you opened in this tab. For this mode the custom scene needs the sensor and actuator configured under **Robot bindings**, just as for the exported runner. Rerun after editing bindings or attaching firmware. Running starts at time zero. **Pause** freezes the current simulation. With an example target, choose **Target 10 cm** or **Target 47 cm** and watch the reading and PWM change. Switching away from the tab suspends advancement until the tab is visible again.
+
+The packaged Windows application includes the required runtime. For source launches install MuJoCo (tested with 4.1.0) in the Python environment running the app, and have Node on PATH for firmware mode. The launcher uses the repository's .venv if it has MuJoCo. An optional **--scene path/to/scene.xml** argument opens directly in the embedded viewer.
+
 ## What to try
 
 Press **N** in the running firmware viewer to put the orange target 10 cm along the sensor ray. Press **F** for 47 cm. The bundled Arduino sketch measures the virtual HC-SR04 echo and changes its PWM command at 20 cm. On the SO-101 preset, this changes the gripper position. The bench preset uses a linear probe. Targets are placed relative to the ray at the time of the keypress.
