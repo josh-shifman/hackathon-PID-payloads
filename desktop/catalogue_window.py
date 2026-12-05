@@ -1,4 +1,4 @@
-"""Online catalogue window for the desktop app.
+"""Shared catalogue panel (a tab in the desktop app) and standalone window.
 
 Shows the same parts as the website (webapp/), using the website's backend API:
 search, filters, sorting, pictures, price ranges, vendor links, ratings and comments,
@@ -141,23 +141,21 @@ def text(parent, value, size=10, color=INK, bold=False, bg=None, **kwargs):
     )
 
 
-class CatalogueWindow(tk.Toplevel):
-    """Browse the shared parts catalogue. `local_ids` are parts this app can simulate;
-    `open_local(id)` shows one of them in the main library window."""
+class CataloguePanel(tk.Frame):
+    """Browse the shared parts catalogue. Lives in a tab of the desktop app (or in
+    CatalogueWindow). `local_ids` are parts this app can simulate; `open_local(id)` shows
+    one of them in the component library; `use_model(id, filename, data)` puts the
+    catalogue's model into the local project."""
 
     def __init__(self, master, local_ids=(), open_local=None, client=None, use_model=None):
-        super().__init__(master)
+        super().__init__(master, bg=PAPER)
         self.client = client or CatalogueClient()
         self.local_ids, self.open_local, self.use_model = set(local_ids), open_local, use_model
         self.all_parts, self.images, self.selected = [], {}, None
-        self.title("PID Payloads  /  Online catalogue")
-        self.geometry("1120x760")
-        self.minsize(860, 560)
-        self.configure(bg=PAPER)
 
         top = tk.Frame(self, bg=PAPER, padx=18, pady=12)
         top.pack(fill="x")
-        text(top, "Online catalogue", 20, INK, True).pack(side="left")
+        text(top, "Shared catalogue", 20, INK, True).pack(side="left")
         self.server = text(top, f"  {self.client.base}", 9, MUTED)
         self.server.pack(side="left", padx=8)
         ttk.Button(top, text="Open website ↗", command=lambda: webbrowser.open(self.client.base + "/#/parts")).pack(side="right")
@@ -303,17 +301,27 @@ class CatalogueWindow(tk.Toplevel):
             text(head, part["description"], 10, INK, wraplength=430).pack(anchor="w")
         actions = tk.Frame(head, bg=PAPER)
         actions.pack(anchor="w", pady=10)
+        can_add = part["id"] in self.local_ids and self.use_model and part.get("model_url")
+        if can_add:
+            ttk.Button(
+                actions, text="Add to simulation", style="Primary.TButton",
+                command=lambda: self.use_in_project(part),
+            ).pack(side="left", padx=(0, 6))
         if part.get("model_url"):
-            ttk.Button(actions, text="Download MuJoCo model…", style="Primary.TButton",
+            ttk.Button(actions, text="Download MuJoCo model…",
                        command=lambda: self.download_model(part)).pack(side="left", padx=(0, 6))
         if part["id"] in self.local_ids and self.open_local:
             ttk.Button(actions, text="Open in library", command=lambda: self.open_local(part["id"])).pack(side="left", padx=(0, 6))
-        if part["id"] in self.local_ids and self.use_model and part.get("model_url"):
-            ttk.Button(actions, text="Use this model in my project", command=lambda: self.use_in_project(part)).pack(side="left", padx=(0, 6))
-        ttk.Button(actions, text="Save part bundle…", command=lambda: self.save_bundle(part)).pack(side="left", padx=(0, 6))
+        ttk.Button(actions, text="Export part bundle…", command=lambda: self.save_bundle(part)).pack(side="left", padx=(0, 6))
         if part.get("source"):
             ttk.Button(actions, text=(part.get("reference") or "Reference") + " ↗",
                        command=lambda: webbrowser.open(part["source"])).pack(side="left")
+
+        if self.use_model and part["id"] not in self.local_ids:
+            text(
+                page, "No desktop simulation adapter for this part. Download the model or export its bundle.",
+                9, MUTED, wraplength=560,
+            ).pack(anchor="w")
 
         self._section(page, "Where to buy", self._vendors, part)
         self._section(page, "Specifications", self._table, part["specs"])
@@ -404,15 +412,15 @@ class CatalogueWindow(tk.Toplevel):
         ttk.Button(form, text="Post review", style="Primary.TButton", command=post).pack(anchor="w")
 
     def use_in_project(self, part):
-        """Replace this part's model in the local project with the catalogue's version."""
+        """Fetch the catalogue model and add its supported component to the simulation."""
         try:
             bundle = self.client.bundle(part["id"])
-            self.use_model(part["id"], bundle["model_file"], bundle["model_content"].encode())
+            filename, content = bundle.get("model_file"), bundle.get("model_content")
+            if not isinstance(filename, str) or not isinstance(content, str) or not content:
+                raise ValueError("This part does not have a downloadable simulation model.")
+            self.use_model(part["id"], filename, content.encode("utf-8"))
         except (CatalogueError, ValueError, OSError) as err:
-            messagebox.showerror("Couldn't use this model", str(err), parent=self)
-            return
-        messagebox.showinfo("Model updated", f"Your project now uses the catalogue's {part['name']} model "
-                            f"({bundle['model_file']}). Export again to simulate with it.", parent=self)
+            messagebox.showerror("Couldn't add this part", str(err), parent=self)
 
     def save_bundle(self, part):
         """Save model + behaviour + profile as one JSON file for a simulator or agent."""
@@ -440,6 +448,24 @@ class CatalogueWindow(tk.Toplevel):
         with open(path, "wb") as file:
             file.write(data)
         messagebox.showinfo("Saved", f"Saved {part['name']} model to\n{path}", parent=self)
+
+
+class CatalogueWindow(tk.Toplevel):
+    """The catalogue in its own window (the desktop app shows it as a tab instead)."""
+
+    def __init__(self, master, **options):
+        super().__init__(master)
+        self.title("PID Payloads  /  Shared catalogue")
+        self.geometry("1120x760")
+        self.minsize(860, 560)
+        self.configure(bg=PAPER)
+        self.panel = CataloguePanel(self, **options)
+        self.panel.pack(fill="both", expand=True)
+
+    def __getattr__(self, name):  # window.all_parts, window.show_part(...) etc. reach the panel
+        if name == "panel":
+            raise AttributeError(name)
+        return getattr(self.panel, name)
 
 
 if __name__ == "__main__":
