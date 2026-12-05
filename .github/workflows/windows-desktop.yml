@@ -1,0 +1,42 @@
+name: Windows desktop
+
+on:
+  push:
+    branches: [main, codex/alloy-run-review]
+    paths: ["desktop/**", "Launch Component Library.cmd", ".github/workflows/windows-desktop.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["desktop/**", "Launch Component Library.cmd", ".github/workflows/windows-desktop.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  run-review:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        python: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: python -m venv .venv
+      - run: .\.venv\Scripts\python.exe -m pip install -r desktop/requirements.txt
+      - name: Check Windows launcher
+        run: '& ".\Launch Component Library.cmd" --help'
+      - name: Check required runtimes
+        run: .\.venv\Scripts\python.exe -c "import tkinter, tkinterdnd2, mujoco, mcap, mcp, keyring; import shutil; assert shutil.which('node')"
+      - name: Exercise run review without a graphics driver or Alloy credentials
+        working-directory: desktop
+        run: >-
+          ..\.venv\Scripts\python.exe -B -m unittest -v
+          test_run_review.ReviewTests.test_measurements_layout_at_windows_display_scales
+          test_run_review.ReviewTests.test_bundled_bench_without_viewport
+          test_run_review.ReviewTests.test_multiple_rays_preserve_individual_hits_and_misses
+          test_run_review.ReviewTests.test_http_discovery_and_run_scoped_tool_call
+          test_run_review.ReviewTests.test_browser_callback_and_oauth_token_reuse

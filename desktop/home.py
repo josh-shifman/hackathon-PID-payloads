@@ -95,7 +95,7 @@ class HomeScreen(tk.Frame):
         brand = frame(side, PANEL)
         brand.pack(anchor="w")
         logo(brand, PANEL).pack(side="left", padx=(0, 10))
-        label(brand, "PID Payloads", 17, bold=True).pack(side="left")
+        label(brand, "Actuate", 17, bold=True).pack(side="left")
         label(side, "Robotics workspace", 10, MUTED).pack(anchor="w", pady=(4, 22))
         button(side, "New project…", self.new_project, True).pack(fill="x")
         button(side, "Open project…", self.open_existing).pack(fill="x", pady=(8, 0))
@@ -181,7 +181,7 @@ class HomeScreen(tk.Frame):
     def open_existing(self):
         path = filedialog.askopenfilename(
             parent=self, title="Open project", initialdir=projects.default_folder(),
-            filetypes=[("PID Payloads project", f"*{projects.SUFFIX}"), ("All files", "*")])
+            filetypes=[("Actuate project", f"*{projects.SUFFIX}"), ("All files", "*")])
         if path:
             self.open_path(path)
 

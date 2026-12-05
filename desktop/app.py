@@ -12,6 +12,7 @@ from xml.etree.ElementTree import ParseError
 
 from core import CATALOG, ROOT, Workspace
 from editor_pane import EditorPane, configure_display
+from review_pane import RunReviewPane
 from illustration import draw
 from simulation import SimulationPanel
 from theme import (
@@ -61,13 +62,14 @@ class Library:
         self.root, self.store = root, workspace
         self.project, self.on_close = project, on_close
         self.part_id = "uno-r3"
+        self.inspected_actuator = None
         self.status = tk.StringVar(value="Local workspace")
         self.search = tk.StringVar()
         self.binding_fields = {
             k: tk.StringVar(value=v) for k, v in workspace.bindings().items()
         }
         setup(root)
-        root.title(f"PID Payloads  /  {project.name}" if project else "PID Payloads  /  Component library")
+        root.title(f"Actuate  /  {project.name}" if project else "Actuate  /  Component library")
         root.geometry("1230x790")
         root.minsize(970, 660)
         top = frame(root, BG, padx=20, pady=11)
@@ -87,7 +89,7 @@ class Library:
                 fill=ACCENT,
                 outline="",
             )
-        label(top, "PID Payloads", 17, bold=True).pack(side="left")
+        label(top, "Actuate", 17, bold=True).pack(side="left")
         if project:
             label(top, "/", 14, MUTED).pack(side="left", padx=(12, 0))
             label(top, project.name, 14, ACCENT, bold=True).pack(side="left", padx=(10, 0))
@@ -118,14 +120,16 @@ class Library:
         button(self.rail, "Browse shared catalogue…", self.open_catalogue).pack(
             fill="x", pady=(8, 0)
         )
-        self.items = frame(self.rail)
-        self.items.pack(fill="x", pady=12)
+        list_shell, self.items = scroll_panel(self.rail)
+        list_shell.pack(fill="both", expand=True, pady=12)
         self.search.trace_add("write", lambda *_: self.catalog())
         shell, self.detail = scroll_panel(self.library)
         shell.pack(fill="both", expand=True)
         # Firmware editor: embedded VS Code for the selected board (Windows; see editor_pane.py).
         self.editor = EditorPane(self.tabs, self)
         self.tabs.add(self.editor, text="IDE")
+        self.run_review = RunReviewPane(self.tabs, self)
+        self.tabs.add(self.run_review, text="Alloy Run Review")
         if project:
             self.workflow = WorkflowPanel(self.tabs, self)
             self.tabs.insert(0, self.workflow, text="Workflow")
@@ -146,50 +150,91 @@ class Library:
             child.destroy()
 
     def tab_changed(self, _):
-        if self.tabs.select() != str(self.simulation):
+        selected = self.tabs.select()
+        if selected != str(self.simulation):
             self.simulation.close_native()
-        if self.tabs.select() == str(self.library):
-            self.refresh()
-        if self.tabs.select() == str(self.editor):
+        if selected == str(self.editor):
             self.editor.after_idle(self.editor.activate)
+        elif selected == str(self.library):
+            self.refresh()
+        elif selected == str(self.run_review):
+            self.run_review.activate()
 
     def catalog(self):
         self.clear(self.items)
+        query = self.search.get().strip().casefold()
         found = False
         picks = self.store.picks()
-        for k, c in PARTS.items():
-            if (
-                self.search.get().lower()
-                not in (c["name"] + " " + KINDS[c["kind"]]).lower()
-            ):
-                continue
-            found = True
-            selected = k == self.part_id
-            # A label, not tk.Button: macOS draws buttons white and ignores bg colours.
-            b = tk.Label(
-                self.items,
-                text=c["name"] + "\n" + KINDS[c["kind"]]
-                + ("\nIn assembly" if self.is_in_assembly(k, picks) else ""),
-                font=("Segoe UI", 11),
-                justify="left",
-                anchor="w",
-                padx=12,
-                pady=10,
-                cursor="hand2",
-                bg=FIELD if selected else PANEL,
-                fg=ACCENT if selected else TEXT,
+        for key, component in PARTS.items():
+            title = component["name"] + "\n" + KINDS[component["kind"]]
+            if query in title.casefold():
+                self.catalog_row(
+                    title + ("\nIn assembly" if self.is_in_assembly(key, picks) else ""),
+                    self.inspected_actuator is None and key == self.part_id,
+                    lambda key=key: self.inspect(key),
+                )
+                found = True
+        actuators = [
+            (key, name) for key, name in self.robot_actuators()
+            if query in (name + " robot actuator").casefold()
+        ]
+        if actuators:
+            label(self.items, "From imported robot", 10, MUTED, bold=True).pack(
+                anchor="w", pady=(12, 4)
             )
-            b.bind("<Button-1>", lambda _e, key=k: self.inspect(key))
-            if not selected:
-                b.bind("<Enter>", lambda _e, w=b: w.configure(bg=FIELD))
-                b.bind("<Leave>", lambda _e, w=b: w.configure(bg=PANEL))
-            wrap_to_width(b, inset=30).pack(fill="x", pady=1)
-        if not found:
+            for key, name in actuators:
+                self.catalog_row(
+                    name, key == self.inspected_actuator,
+                    lambda key=key: self.inspect_actuator(key),
+                )
+        if not found and not actuators:
             label(self.items, "No matching components", color=MUTED).pack(anchor="w")
 
+    def catalog_row(self, title, selected, command):
+        row = label(
+            self.items, title, 11, ACCENT if selected else TEXT,
+            padx=12, pady=10, cursor="hand2",
+        )
+        row.configure(bg=FIELD if selected else PANEL)
+        row.bind("<Button-1>", lambda _event: command())
+        if not selected:
+            row.bind("<Enter>", lambda _event: row.configure(bg=FIELD))
+            row.bind("<Leave>", lambda _event: row.configure(bg=PANEL))
+        wrap_to_width(row, inset=30).pack(fill="x", pady=1)
+
+    def robot_actuators(self):
+        simulation = self.simulation
+        if simulation.doc is None or simulation.model is None:
+            return
+        model = simulation.model
+        for index in range(model.nu):
+            name = model.actuator(index).name or f"Actuator {index + 1}"
+            yield (simulation.doc.source, index, name), name
+
+    def inspect_actuator(self, key):
+        self.inspected_actuator = key
+        self.refresh()
+
     def inspect(self, key):
+        self.inspected_actuator = None
         self.part_id = key
         self.refresh()
+
+    def show_actuator_details(self):
+        _, index, name = self.inspected_actuator
+        model = self.simulation.model
+        label(self.detail, "Robot actuator", 10, ACCENT).pack(anchor="w")
+        label(self.detail, name, 24, bold=True).pack(anchor="w", pady=(3, 10))
+        label(self.detail, self.simulation.doc.title, 11, MUTED).pack(anchor="w")
+        if model.actuator_ctrllimited[index]:
+            lo, hi = model.actuator_ctrlrange[index]
+            label(self.detail, f"Control range  {lo:g} to {hi:g}", 11).pack(
+                anchor="w", pady=(12, 4)
+            )
+        button(
+            self.detail, "Show in Simulation",
+            lambda: self.simulation.show_actuator(index), True,
+        ).pack(anchor="w", pady=(12, 0))
 
     def open_catalogue(self):
         """Show the shared catalogue in its own tab (created the first time)."""
@@ -213,6 +258,7 @@ class Library:
                     self.store.attach(key, "model", path)
                 except ParseError as err:
                     raise ValueError(f"Invalid model XML: {err}") from err
+            self.inspected_actuator = None
             self.part_id = key
             self.search.set("")
             self.add()
@@ -233,8 +279,15 @@ class Library:
 
     def refresh(self):
         self.editor.refresh()
+        if self.inspected_actuator is not None and not any(
+            key == self.inspected_actuator for key, _ in self.robot_actuators()
+        ):
+            self.inspected_actuator = None
         self.catalog()
         self.clear(self.detail)
+        if self.inspected_actuator is not None:
+            self.show_actuator_details()
+            return
         c = self.part
         label(
             self.detail, KINDS[c["kind"]] + "   /   v" + c["version"], 10, ACCENT
@@ -510,7 +563,7 @@ class Shell:
         self.library = None
         for child in self.root.winfo_children():
             child.destroy()
-        self.root.title("PID Payloads  /  Projects")
+        self.root.title("Actuate  /  Projects")
         HomeScreen(self.root, self.open_project).pack(fill="both", expand=True)
 
     def open_path(self, path):
