@@ -17,7 +17,7 @@ from bridge import RobotBridge, read_project
 from core import CATALOG, ROOT
 from robot_document import SAMPLE, SAMPLE_KEY, RobotDocument
 from runtime.run_sim import UnoRuntime, move_target
-from theme import ACCENT, BG, LINE, MUTED, button, frame, label, scroll_panel
+from theme import ACCENT, BG, LINE, MUTED, PANEL, button, frame, label, scroll_panel
 
 
 ROBOT_FILE_TYPES = (".xml", ".urdf", ".stl", ".obj")
@@ -62,11 +62,11 @@ class SimulationPanel(ttk.Frame):
         heads.pack(fill="x", pady=(0, 8))
         label(heads, "", 18, bold=True, textvariable=self.title).pack(side="left")
         button(heads, "Import robot…", self.choose_xml, True).pack(side="right")
-        self.canvas_shell = frame(self.host, "#151a1c")
+        self.canvas_shell = frame(self.host, PANEL)
         self.canvas_shell.pack(fill="both", expand=True)
         self.screen = tk.Label(
             self.canvas_shell,
-            bg="#161c1d",
+            bg=PANEL,
             fg=MUTED,
             text="Open a robot to inspect its geometry.",
             width=1,
