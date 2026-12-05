@@ -11,7 +11,7 @@ import tkinter as tk
 import webbrowser
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, ttk
+from tkinter import filedialog, font, ttk
 
 import alloy_mcp
 from review_run import CHECKS, assembly, export_mcap, limits_for, measure, review_context
@@ -29,6 +29,16 @@ def error_text(err):
     if isinstance(err, ImportError):
         return "Install desktop/requirements-alloy.txt in the app's Python environment. " + str(err)
     return str(err) or type(err).__name__
+
+
+def wrapping_label(parent, *args, **kwargs):
+    widget = label(parent, *args, wraplength=260, **kwargs)
+    def fit(event):
+        width = max(1, event.width - 2 * (int(widget["padx"]) + int(widget["borderwidth"])))
+        if int(widget["wraplength"]) != width:
+            widget.configure(wraplength=width)
+    widget.bind("<Configure>", fit)
+    return widget
 
 
 class RunReviewPane(ttk.Frame):
@@ -51,26 +61,20 @@ class RunReviewPane(ttk.Frame):
                 tool TEXT NOT NULL, reference TEXT NOT NULL, body TEXT NOT NULL);
         """)
 
-        left = frame(self, PANEL, width=310)
+        left = frame(self, PANEL, width=self.winfo_pixels("230p"))
         left.pack(side="left", fill="y", padx=(0, 9))
         left.pack_propagate(False)
-        controls = frame(left, PANEL, padx=16, pady=12)
-        controls.pack(fill="x")
-        label(controls, "Test setup", 18, bold=True).pack(anchor="w")
-        self.robot_text = tk.StringVar(value="Open a robot in Simulation.")
-        label(controls, color=ACCENT, textvariable=self.robot_text, wraplength=265).pack(anchor="w", pady=6)
-        actions = frame(controls)
-        actions.pack(fill="x")
-        self.run_button = button(actions, "Run selected robot", self.start, True)
-        self.run_button.pack(side="left")
-        self.stop = button(actions, "Cancel", self.cancel.set)
-        self.stop.pack(side="left", padx=4)
-        self.stop.state(["disabled"])
+        self.bind("<Configure>", lambda e: left.configure(width=min(self.winfo_pixels("230p"), max(1, e.width // 3))))
         settings_shell, self.setup = scroll_panel(left)
         settings_shell.pack(fill="both", expand=True)
+        wrapping_label(self.setup, "Test setup", 18, bold=True).pack(fill="x")
+        self.robot_text = tk.StringVar(value="Open a robot in Simulation.")
+        wrapping_label(self.setup, color=ACCENT, textvariable=self.robot_text).pack(fill="x", pady=6)
+        self.run_button = button(self.setup, "Run tests", self.start, True)
+        self.run_button.pack(fill="x", pady=(0, 8))
         self.description = tk.StringVar()
-        label(self.setup, textvariable=self.description, color=MUTED, wraplength=260).pack(anchor="w")
-        label(self.setup, "Pass / fail thresholds", 12, bold=True).pack(anchor="w", pady=(8, 0))
+        wrapping_label(self.setup, textvariable=self.description, color=MUTED).pack(fill="x")
+        wrapping_label(self.setup, "Pass / fail thresholds", 12, bold=True).pack(fill="x", pady=(8, 0))
         self.requirements = frame(self.setup)
         self.requirements.pack(fill="x")
 
@@ -83,36 +87,46 @@ class RunReviewPane(ttk.Frame):
         self.run_choice.pack(side="right", fill="x", expand=True, padx=(12, 0))
         self.run_choice.bind("<<ComboboxSelected>>", lambda _: self.show_run())
         self.notice = tk.StringVar(value="Run the selected robot to record measurements.")
-        label(right, textvariable=self.notice, color=MUTED, wraplength=590).pack(fill="x", pady=(0, 7))
+        wrapping_label(right, textvariable=self.notice, color=MUTED).pack(fill="x", pady=(0, 7))
         self.pages = ttk.Notebook(right)
         self.pages.pack(fill="both", expand=True)
-        metrics = frame(self.pages, PANEL, padx=13, pady=10)
+        metrics_shell, metrics = scroll_panel(self.pages)
         log = frame(self.pages, PANEL, padx=13, pady=10)
         cloud_shell, cloud = scroll_panel(self.pages)
-        for tab, name in [(metrics, "Measurements"), (log, "Sample log"), (cloud_shell, "Alloy feedback")]:
+        for tab, name in [(metrics_shell, "Measurements"), (log, "Sample log"), (cloud_shell, "Alloy feedback")]:
             self.pages.add(tab, text=name)
         self.metrics_title = tk.StringVar(value="No run selected")
-        label(metrics, textvariable=self.metrics_title, size=13, bold=True).pack(anchor="w")
+        wrapping_label(metrics, textvariable=self.metrics_title, size=13, bold=True).pack(fill="x")
         self.signal = ttk.Combobox(metrics, state="readonly")
         self.signal.pack(fill="x", pady=6)
         self.signal.bind("<<ComboboxSelected>>", lambda _: self.chart())
-        self.plot = tk.Canvas(metrics, bg=BG, height=120, highlightthickness=0)
+        style = ttk.Style(self)
+        self.table_font = font.Font(self, font=style.lookup("Treeview", "font"))
+        self.heading_font = font.Font(self, font=style.lookup("Treeview.Heading", "font"))
+        line_height = self.table_font.metrics("linespace")
+        self.plot = tk.Canvas(metrics, bg=BG, width=1, height=6 * line_height, highlightthickness=0)
         self.plot.pack(fill="x")
         self.plot.bind("<Configure>", lambda _: self.chart())
         self.plot.bind("<Button-1>", self.inspect_plot)
-        ttk.Style(self).configure("RunReview.Treeview", background=PANEL, fieldbackground=PANEL,
-                                  foreground=TEXT, rowheight=23)
+        style.configure("RunReview.Treeview", background=PANEL, fieldbackground=PANEL, font=self.table_font,
+                        foreground=TEXT, rowheight=line_height + self.winfo_pixels("5p"))
         score_shell = frame(metrics)
-        score_shell.pack(fill="both", expand=True, pady=8)
+        score_shell.pack(fill="x", pady=8)
+        score_shell.columnconfigure(0, weight=1)
         self.scores = ttk.Treeview(score_shell, style="RunReview.Treeview", columns=("test", "result", "limit", "verdict"),
-                                   show="headings", height=7)
-        for key, title, width in [("test", "Check", 171), ("result", "Measured", 76), ("limit", "Limit", 74), ("verdict", "Result", 54)]:
-            self.scores.heading(key, text=title)
-            self.scores.column(key, width=width, minwidth=45, stretch=True)
-        score_scroll = ttk.Scrollbar(score_shell, command=self.scores.yview)
-        self.scores.configure(yscrollcommand=score_scroll.set)
-        score_scroll.pack(side="right", fill="y")
-        self.scores.pack(fill="both", expand=True)
+                                   show="headings", height=1)
+        for key, title in zip(self.scores["columns"], ("Check", "Measured", "Limit", "Result")):
+            self.scores.heading(key, text=title, anchor="w")
+        self.scores.grid(row=0, column=0, sticky="ew")
+        score_scroll = ttk.Scrollbar(score_shell, orient="horizontal", command=self.scores.xview)
+        score_scroll.grid(row=1, column=0, sticky="ew")
+        def scroll_columns(first, last):
+            score_scroll.set(first, last)
+            if float(first) > 0 or float(last) < 1:
+                score_scroll.grid()
+            else:
+                score_scroll.grid_remove()
+        self.scores.configure(xscrollcommand=scroll_columns)
         self.scores.tag_configure("fail", background="#332b24", foreground="#f4bf82")
         self.scores.tag_configure("pass", background=PANEL, foreground=TEXT)
         self.export_button = button(metrics, "Export run as MCAP…", self.export)
@@ -198,9 +212,9 @@ class RunReviewPane(ttk.Frame):
             config, _, _, profile = assembly(self.app.simulation, self.app.store)
         except ValueError as err:
             self.robot_text.set(str(err))
-            self.run_button.state(["disabled"])
+            self.run_button.state(["!disabled" if self.running else "disabled"])
             return
-        self.run_button.state(["disabled" if self.running else "!disabled"])
+        self.run_button.state(["!disabled"])
         sensors = len(config["sensors"])
         self.robot_text.set(f"{config['robot']}\n{sensors} sensor{'s' if sensors != 1 else ''} · "
                             f"{len(config['cameras'])} cameras · {'Firmware + physics' if config['firmware_sha256'] else 'Physics only'}")
@@ -220,7 +234,7 @@ class RunReviewPane(ttk.Frame):
         self.fields = {}
         for key in config["checks"]:
             spec = CHECKS[key]
-            label(self.requirements, f"{spec.label}  {spec.direction}  ({spec.unit})", size=9).pack(anchor="w", pady=(5, 1))
+            wrapping_label(self.requirements, f"{spec.label}  {spec.direction}  ({spec.unit})", size=9).pack(fill="x", pady=(5, 1))
             variable = tk.StringVar(value=str(saved.get(key, spec.default)))
             ttk.Entry(self.requirements, textvariable=variable).pack(fill="x")
             self.fields[key] = variable
@@ -244,8 +258,7 @@ class RunReviewPane(ttk.Frame):
             return
         self.cancel.clear()
         self.running = True
-        self.run_button.state(["disabled"])
-        self.stop.state(["!disabled"])
+        self.run_button.configure(text="Cancel run", command=self.cancel.set)
         self.notice.set("Testing " + config["robot"] + "…")
         def worker():
             try:
@@ -273,12 +286,18 @@ class RunReviewPane(ttk.Frame):
         self.selected_run = run
         self.reference.delete(0, "end")
         self.scores.delete(*self.scores.get_children())
+        widths = [self.heading_font.measure(self.scores.heading(key, "text")) for key in self.scores["columns"]]
         for check in run["checks"].values():
             passed = check["passed"]
             unit = check["unit"]
             observed = "No reading" if check["value"] is None else f"{check['value']:.4g} {unit}"
-            self.scores.insert("", "end", values=(check["label"], observed, f"{check['op']} {check['limit']:g} {unit}",
-                                                  "Pass" if passed else "Fail"), tags=("pass" if passed else "fail",))
+            values = (check["label"], observed, f"{check['op']} {check['limit']:g} {unit}", "Pass" if passed else "Fail")
+            self.scores.insert("", "end", values=values, tags=("pass" if passed else "fail",))
+            widths = [max(width, self.table_font.measure(value)) for width, value in zip(widths, values)]
+        for key, width in zip(self.scores["columns"], widths):
+            width += self.winfo_pixels("12p")
+            self.scores.column(key, width=width, minwidth=width)
+        self.scores.configure(height=max(1, len(run["checks"])))
         count = sum(c["passed"] for c in run["checks"].values())
         verdict = "Cancelled" if run.get("status") == "cancelled" else f"{count}/{len(run['checks'])} passed"
         self.metrics_title.set(f"{verdict}   ·   {len(run['samples'])} samples   ·   {run['samples'][-1]['time_s']:.3f} s")
@@ -335,27 +354,34 @@ class RunReviewPane(ttk.Frame):
 
     def chart(self):
         self.plot.delete("all")
+        self.plot_bounds = None
         if not self.selected_run:
             return
         rows = self.selected_run["samples"]
         key = self.signal_keys[self.signal.current()]
         vals = [r[key] for r in rows if r.get(key) is not None]
         if not vals:
-            self.plot.create_text(10, 12, text="No valid readings", anchor="w", fill=MUTED)
+            self.plot.create_text(4, 4, text="No valid readings", anchor="nw", font=self.table_font, fill=MUTED)
             return
-        w = max(90, self.plot.winfo_width())
-        h = int(self.plot["height"])
         lo, hi = min(0, min(vals)), max(vals)
         if hi == lo:
             hi = lo + 1
         span = hi-lo
         end = rows[-1]["time_s"]
-        for value, y in [(hi, 12), (lo, h-24)]:
-            self.plot.create_line(54, y, w-8, y, fill=FIELD)
-            self.plot.create_text(50, y, text=f"{value:.3g}", fill=MUTED, anchor="e")
+        high_label, low_label = f"{hi:.3g}", f"{lo:.3g}"
+        line = self.table_font.metrics("linespace")
+        left = max(self.table_font.measure(high_label), self.table_font.measure(low_label)) + 10
+        right = self.plot.winfo_width() - 5
+        top, bottom = line // 2 + 3, self.plot.winfo_height() - line - 5
+        if right <= left or bottom <= top:
+            return
+        self.plot_bounds = (left, right)
+        for caption, y in [(high_label, top), (low_label, bottom)]:
+            self.plot.create_line(left, y, right, y, fill=FIELD)
+            self.plot.create_text(left-5, y, text=caption, font=self.table_font, fill=MUTED, anchor="e")
         for event in self.selected_run["events"]:
-            x = 54 + (w-62) * event["time_s"]/end
-            self.plot.create_line(x, 12, x, h-24, fill="#87715b", dash=(3, 3))
+            x = left + (right-left) * event["time_s"]/end
+            self.plot.create_line(x, top, x, bottom, fill="#87715b", dash=(3, 3))
         # Break at missing samples. A gap in sensor data must remain visible.
         chain = []
         for row in rows:
@@ -365,15 +391,16 @@ class RunReviewPane(ttk.Frame):
                     self.plot.create_line(*chain, fill=ACCENT)
                 chain = []
             else:
-                chain.extend((54+(w-62)*row["time_s"]/end, h-24-(h-36)*(value-lo)/span))
+                chain.extend((left+(right-left)*row["time_s"]/end, bottom-(bottom-top)*(value-lo)/span))
         if len(chain) >= 4:
             self.plot.create_line(*chain, fill=ACCENT)
-        self.plot.create_text(54, h-10, text="0 s", fill=MUTED, anchor="w")
-        self.plot.create_text(w-8, h-10, text=f"{end:.3f} s", fill=MUTED, anchor="e")
+        self.plot.create_text(left, bottom+2, text="0 s", font=self.table_font, fill=MUTED, anchor="nw")
+        self.plot.create_text(right, bottom+2, text=f"{end:.3f} s", font=self.table_font, fill=MUTED, anchor="ne")
 
     def inspect_plot(self, event):
-        if self.selected_run:
-            fraction = (event.x-54)/max(1, self.plot.winfo_width()-62)
+        if self.selected_run and self.plot_bounds:
+            left, right = self.plot_bounds
+            fraction = (event.x-left)/(right-left)
             count = len(self.selected_run["samples"])
             index = max(0, min(count-1, round(fraction*count)-1))
             self.show_log(index//40, index)
@@ -544,7 +571,7 @@ class RunReviewPane(ttk.Frame):
                     self.notice.set(data)
                 elif kind in ("run", "run_error"):
                     self.running = False
-                    self.stop.state(["disabled"])
+                    self.run_button.configure(text="Run tests", command=self.start)
                     self.activate()
                     if kind == "run_error":
                         self.notice.set(data)
