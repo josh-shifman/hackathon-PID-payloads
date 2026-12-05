@@ -121,7 +121,7 @@ class Library:
         label(self.rail, "Components", 18, bold=True).pack(anchor="w")
         label(self.rail, "Search library", 10, MUTED).pack(anchor="w", pady=(16, 4))
         ttk.Entry(self.rail, textvariable=self.search).pack(fill="x")
-        button(self.rail, "Browse shared catalogue…", self.open_catalogue).pack(
+        button(self.rail, "Add from shared catalogue…", self.open_catalogue, True).pack(
             fill="x", pady=(8, 0)
         )
         list_shell, self.items = scroll_panel(self.rail)
@@ -313,7 +313,8 @@ class Library:
             self.show_library(part_id)
 
         self.catalogue = CataloguePanel(
-            self.tabs, local_ids=PARTS, open_local=open_local, use_model=self.use_catalogue_model
+            self.tabs, local_ids=PARTS, open_local=open_local, use_model=self.use_catalogue_model,
+            save_part=self.save_catalogue_part if self.project else None,
         )
         self.tabs.add(self.catalogue, text="Shared catalogue")
         self.tabs.select(self.catalogue)

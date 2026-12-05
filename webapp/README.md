@@ -34,7 +34,7 @@ The server then fetches shop pictures and real prices in the background (turn of
 
 ## Save a catalogue part to a desktop project
 
-Start Actuate and open the destination project. On any part page, click **Add to Actuate**, switch to the desktop app, and confirm the project. If no project is open, choose one from the Projects screen first. The desktop saves the bundle under **Component library → Saved from catalogue**. From there, compatible parts can be added to Simulation and all saved parts link back to the live vendor listings.
+Start Actuate and open the destination project. On any part page, click **Add to Component library**, switch to the desktop app, and confirm the project. If no project is open, choose one from the Projects screen first. The desktop saves the bundle under **Component library → Saved from catalogue**. From there, compatible parts can be added to Simulation and all saved parts link back to the live vendor listings.
 
 ## What you can do on the website
 

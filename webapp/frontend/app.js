@@ -1,6 +1,6 @@
 // Actuate website. Plain JavaScript, no build step. All data comes from the backend API.
 // Pages:  #/  home   ·   #/parts[/<kind>]  catalogue   ·   #/part/<id>  one part
-// Links like #/#agent open the home page and scroll to that section.
+// Links like #/#workflow open the home page and scroll to that section.
 
 const API = "/api";
 const app = document.getElementById("app");
@@ -21,20 +21,6 @@ const GROUPS = [
   { title: "Motion", kinds: ["motor", "actuator", "wheel", "driver"], img: "img/motor.png", text: "Motors, wheels and drivers with real torque and friction." },
   { title: "Build", kinds: ["material", "hardware"], img: "img/robot-car.png", text: "Materials and standard hardware for the rest of the robot." },
 ];
-
-const AGENT_PROMPT = `Set up Actuate so you can simulate my robot.
-
-1. The parts catalogue API is at ${location.origin}/api (docs: ${location.origin}/docs).
-   List parts with GET /api/parts and read one with GET /api/parts/{id}.
-2. Install MuJoCo:  pip install mujoco
-3. For each part I choose, download its model from the part's model_url and
-   attach it to my robot with mujoco.MjSpec.attach(...) at a mount site.
-4. Use each part's "behavior" values (noise, range, torque) instead of guessing.
-5. Show me the assembled robot before running anything.
-
-If you support MCP, connect to our catalogue tools instead (search_parts, get_part_bundle,
-list_profiles, inspect_part): run  uv run --directory webapp/backend python mcp_server.py
-from the Actuate repository.`;
 
 // Build an element safely: text always goes in as text, never as HTML.
 function h(tag, attrs = {}, ...children) {
@@ -139,15 +125,6 @@ function countFor(kinds) {
 }
 
 function homePage(scrollTo) {
-  const copyBtn = h("button", {
-    class: "btn btn-primary btn-small",
-    onclick: async () => {
-      try { await navigator.clipboard.writeText(AGENT_PROMPT); copyBtn.textContent = "Copied"; }
-      catch { copyBtn.textContent = "Select and copy"; }
-      setTimeout(() => (copyBtn.textContent = "Copy prompt"), 1800);
-    },
-  }, "Copy prompt");
-
   app.replaceChildren(
     h("section", { class: "hero" }, traces(),
       h("div", { class: "container" },
@@ -158,13 +135,7 @@ function homePage(scrollTo) {
           "drop them into MuJoCo, and test your real firmware before you build anything."),
         h("div", { class: "ctas" },
           h("a", { class: "btn btn-primary", href: "#/parts" }, "Browse parts"),
-          h("a", { class: "btn btn-ghost", href: "#/#agent" },
-            h("span", { class: "agent-icons" },
-              h("span", { style: "background:#166149" }, ">_"),
-              h("span", { style: "background:#c2703d" }, "AI"),
-              h("span", { style: "background:#3b6fb6" }, "{}")),
-            "Onboard your agent")),
-        h("a", { class: "learn", href: "#/#how" }, "Learn more ↓")),
+          h("a", { class: "btn btn-ghost", href: "#/#workflow" }, "See the workflow"))),
       h("div", { class: "container", style: "position:relative;z-index:1" },
         h("p", { class: "showcase-cta" }, h("a", { href: "#/inspect/robot-car" }, "Inspect the robot car in 3D →"),
           "   ", h("a", { href: "#/upload" }, "Upload a part →"))),
@@ -180,20 +151,17 @@ function homePage(scrollTo) {
             h("img", { src: g.img, alt: "" }),
             h("div", {}, h("h3", {}, g.title, h("span", { class: "count" }, `${countFor(g.kinds)} parts`)), h("p", {}, g.text)))))))),
 
-    h("section", { class: "section", id: "how" },
+    h("section", { class: "section", id: "workflow" },
       h("div", { class: "container" },
-        h("h2", {}, "How it works"),
-        h("p", { class: "sub" }, "From no robot to a robot you can trust, without guessing motor strength or sensor noise."),
-        h("div", { class: "steps" },
-          h("div", { class: "step" }, h("h3", {}, "Pick parts"), h("p", {}, "Choose real sensors, boards and motors from the catalogue, with vendor links and prices.")),
-          h("div", { class: "step" }, h("h3", {}, "Assemble in MuJoCo"), h("p", {}, "Each part's model drops onto your robot. Physical properties and sensor behaviour come with it.")),
-          h("div", { class: "step" }, h("h3", {}, "Run real firmware"), h("p", {}, "Your Arduino code runs on an emulated board, reads simulated sensors and drives the motors."))))),
-
-    h("section", { class: "section alt", id: "agent" },
-      h("div", { class: "container" },
-        h("h2", {}, "Onboard your agent"),
-        h("p", { class: "sub" }, "Paste this into your local AI agent so it can find parts and assemble your robot in MuJoCo."),
-        h("div", { class: "prompt" }, h("pre", {}, AGENT_PROMPT), copyBtn))),
+        h("h2", {}, "Workflow"),
+        h("p", { class: "sub" }, "Build and test a robot project in the Actuate desktop app."),
+        h("ol", { class: "steps" }, [
+          ["Import robot CAD", "Open a project and import an MJCF or URDF model, or start with a single STL or OBJ mesh."],
+          ["Choose components", "Compare parts and vendor prices, then use Add to Component library on a part page. Confirm the destination project in Actuate."],
+          ["Place components and assign pins", "Add supported parts to Simulation, mount them on the robot, and set the controller pins."],
+          ["Write firmware", "Open the IDE, choose your sketch, and edit and save the code for a supported microcontroller."],
+          ["Run Simulation", "Run in Simulation and check how the robot responds to your firmware."],
+        ].map(([title, detail]) => h("li", { class: "step" }, h("h3", {}, title), h("p", {}, detail)))))),
 
     h("section", { class: "section", id: "about" },
       h("div", { class: "container" },
@@ -321,8 +289,8 @@ async function partPage(id) {
             class: "btn btn-primary",
             href: `http://127.0.0.1:8769/add-part?${new URLSearchParams({ part: part.id, catalogue: window.location.origin })}`,
             target: "_blank", rel: "noopener noreferrer",
-            title: "Open Actuate and confirm the destination project",
-          }, "Add to Actuate"),
+            title: "Save this part in the open Actuate project",
+          }, "Add to Component library"),
           part.model_url && h("a", { class: "btn btn-ghost", href: part.model_url }, "Download MuJoCo model"),
           part.vendors.length > 0 && fetchPicturesButton(part),
           part.model_url && !(part.model_file || "").endsWith(".json") && h("a", { class: "btn btn-ghost", href: `#/inspect/${part.id}` }, "Inspect in 3D"),

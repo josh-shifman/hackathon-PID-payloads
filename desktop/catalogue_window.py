@@ -11,6 +11,7 @@ http://localhost:8000 and can be changed with the PID_CATALOGUE_URL environment 
 import base64
 import json
 import os
+import sqlite3
 import tkinter as tk
 import urllib.error
 import urllib.parse
@@ -147,10 +148,13 @@ class CataloguePanel(tk.Frame):
     one of them in the component library; `use_model(id, filename, data)` puts the
     catalogue's model into the local project."""
 
-    def __init__(self, master, local_ids=(), open_local=None, client=None, use_model=None):
+    def __init__(
+        self, master, local_ids=(), open_local=None, client=None, use_model=None, save_part=None,
+    ):
         super().__init__(master, bg=PAPER)
         self.client = client or CatalogueClient()
         self.local_ids, self.open_local, self.use_model = set(local_ids), open_local, use_model
+        self.save_part = save_part
         self.all_parts, self.images, self.selected = [], {}, None
 
         top = tk.Frame(self, bg=PAPER, padx=18, pady=12)
@@ -299,14 +303,21 @@ class CataloguePanel(tk.Frame):
              INK, True).pack(anchor="w", pady=6)
         if part["description"]:
             text(head, part["description"], 10, INK, wraplength=430).pack(anchor="w")
-        actions = tk.Frame(head, bg=PAPER)
-        actions.pack(anchor="w", pady=10)
+        project_actions = tk.Frame(head, bg=PAPER)
+        project_actions.pack(anchor="w", pady=(10, 2))
+        if self.save_part:
+            ttk.Button(
+                project_actions, text="Add to Component library", style="Primary.TButton",
+                command=lambda: self.save_in_library(part),
+            ).pack(side="left", padx=(0, 6))
         can_add = part["id"] in self.local_ids and self.use_model and part.get("model_url")
         if can_add:
             ttk.Button(
-                actions, text="Add to simulation", style="Primary.TButton",
+                project_actions, text="Add to simulation",
                 command=lambda: self.use_in_project(part),
             ).pack(side="left", padx=(0, 6))
+        actions = tk.Frame(head, bg=PAPER)
+        actions.pack(anchor="w", pady=(2, 10))
         if part.get("model_url"):
             ttk.Button(actions, text="Download MuJoCo model…",
                        command=lambda: self.download_model(part)).pack(side="left", padx=(0, 6))
@@ -319,7 +330,10 @@ class CataloguePanel(tk.Frame):
 
         if self.use_model and part["id"] not in self.local_ids:
             text(
-                page, "No desktop simulation adapter for this part. Download the model or export its bundle.",
+                page, (
+                    "Save this part to your project for planning and purchasing. A simulation adapter is unavailable."
+                    if self.save_part else "A desktop simulation adapter is unavailable for this part."
+                ),
                 9, MUTED, wraplength=560,
             ).pack(anchor="w")
 
@@ -410,6 +424,13 @@ class CataloguePanel(tk.Frame):
             self.show_part(part["id"])
 
         ttk.Button(form, text="Post review", style="Primary.TButton", command=post).pack(anchor="w")
+
+    def save_in_library(self, part):
+        part_id = part["id"]
+        try:
+            self.save_part(part_id, self.client.base, self.client.bundle(part_id))
+        except (CatalogueError, OSError, sqlite3.Error, ValueError) as err:
+            messagebox.showerror("Couldn't save catalogue part", str(err), parent=self)
 
     def use_in_project(self, part):
         """Fetch the catalogue model and add its supported component to the simulation."""

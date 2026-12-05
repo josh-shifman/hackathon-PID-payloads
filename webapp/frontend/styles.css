@@ -71,15 +71,6 @@ img { display: block; max-width: 100%; }
 @keyframes blink { 50% { opacity: 0; } }
 .hero .lede { max-width: 760px; margin: 0 auto; font-size: clamp(16px, 2vw, 20px); color: var(--muted); }
 .ctas { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; margin-top: 34px; }
-.agent-icons { display: inline-flex; }
-.agent-icons span {
-  width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center; margin-left: -6px;
-  border: 2px solid var(--card); font: 700 12px var(--mono); color: #fff;
-}
-.agent-icons span:first-child { margin-left: 0; }
-.learn { display: inline-block; margin-top: 22px; color: var(--muted); text-decoration: none; }
-.learn:hover { color: var(--green); }
-
 /* ---------- Showcase carousel ---------- */
 .showcase { position: relative; height: 360px; margin: 40px auto 0; max-width: 1200px; perspective: 1400px; }
 .slide {
@@ -118,19 +109,13 @@ img { display: block; max-width: 100%; }
 .group-card p { margin: 0; color: var(--muted); }
 .count { display: inline-block; margin-left: 8px; font: 600 12px var(--body); padding: 2px 9px; border-radius: 999px; background: var(--green-soft); color: var(--green); vertical-align: 3px; }
 
-.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; counter-reset: step; }
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; counter-reset: step; list-style: none; padding: 0; }
 @media (max-width: 800px) { .steps { grid-template-columns: 1fr; } }
 .step { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 26px; }
 .step::before { counter-increment: step; content: "0" counter(step); font: 500 14px var(--mono); color: var(--green); }
 .step h3 { font: 700 22px var(--head); margin: 8px 0 6px; }
 .step p { margin: 0; color: var(--muted); }
 
-.prompt { position: relative; max-width: 820px; margin: 0 auto; }
-.prompt pre {
-  margin: 0; padding: 22px 24px; border-radius: var(--radius); background: var(--ink); color: #dcefe6;
-  font: 14px/1.6 var(--mono); white-space: pre-wrap;
-}
-.prompt .btn { position: absolute; top: 12px; right: 12px; }
 .about { max-width: 760px; margin: 0 auto; font-size: 18px; }
 .about p { margin: 0 0 16px; }
 
