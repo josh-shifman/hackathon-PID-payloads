@@ -1,5 +1,7 @@
 # Alloy run review for PID Payloads
 
+This document records the original design. The implemented desktop tab follows VS Code. [Actual desktop pane with a measured bench run](desktop-run.png) · [Installation, checks and live MCP workflow](../../desktop/README.md#test-the-selected-robot-and-get-alloy-feedback)
+
 Add **Alloy run review** as the third tab beside Simulation and Component library. Run a repeatable test on the local MuJoCo runner, score it from timestamped samples, then let the engineer ask Alloy about a selected recording. A finding should open the samples that support it.
 
 On the reviewed `josh-improve-ui` tip (`84414be`), the shared catalogue opens in a separate window backed by the parts API. The desktop owns the assembly, the firmware process and the run files, so it can connect directly with the engineer's Alloy identity. Routing recordings or OAuth tokens through the catalogue would add a second service to operate. [Parts API scope](../../webapp/README.md)

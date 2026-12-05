@@ -12,6 +12,7 @@ from xml.etree.ElementTree import ParseError
 
 from core import CATALOG, ROOT, Workspace
 from editor_pane import EditorPane, configure_display
+from review_pane import RunReviewPane
 from illustration import draw
 from simulation import SimulationPanel
 from theme import (
@@ -110,6 +111,8 @@ class Library:
         # Firmware editor: embedded VS Code for the selected board (Windows; see editor_pane.py).
         self.editor = EditorPane(self.tabs, self)
         self.tabs.add(self.editor, text="VS Code")
+        self.run_review = RunReviewPane(self.tabs, self)
+        self.tabs.add(self.run_review, text="Alloy Run Review")
         bottom = frame(root, BG, padx=20, pady=5)
         bottom.pack(fill="x")
         label(bottom, "", 9, MUTED, textvariable=self.status).pack(anchor="w")
@@ -130,6 +133,8 @@ class Library:
             self.simulation.close_native()
         if self.tabs.select() == str(self.editor):
             self.editor.after_idle(self.editor.activate)
+        if self.tabs.select() == str(self.run_review):
+            self.run_review.activate()
 
     def catalog(self):
         self.clear(self.items)
