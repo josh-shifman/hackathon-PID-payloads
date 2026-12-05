@@ -10,16 +10,78 @@ import unittest
 import zipfile
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from app import Library
 from bridge import RobotBridge, read_project
 from core import Workspace
-from robot_document import SAMPLE, RobotDocument
+from robot_document import CAMERA_HALF_DEPTH, SAMPLE, TRANSDUCER_HALF_DEPTH, RobotDocument, mount_axes
 
 
 @unittest.skipUnless(importlib.util.find_spec("mujoco"), "requires MuJoCo")
 class RobotDesignTest(unittest.TestCase):
+    def test_drag_previews_local_pose_until_apply(self):
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
+            folder = Path(tmp)
+            scene = folder / "robot.xml"
+            scene.write_text(
+                '<mujoco><worldbody><body name="link" pos="1 2 .5">'
+                '<geom type="sphere" size=".1"/></body></worldbody></mujoco>',
+                encoding="utf-8",
+            )
+            store = Workspace(folder / "state.sqlite")
+            cleanup.callback(store.db.close)
+            root = tk.Tk()
+            cleanup.callback(root.destroy)
+            panel = Library(root, store).simulation
+            root.update()
+            self.assertTrue(panel.import_robot(scene), panel.info.get())
+            store.select("hc-sr04")
+            panel.edit_component("sensor")
+            saved = panel.doc.path.read_bytes()
+            center = SimpleNamespace(x=panel.screen.winfo_width() // 2,
+                                     y=panel.screen.winfo_height() // 2)
+            panel.start_drag(center)
+            self.assertTrue(panel.has_point)
+            first = [v.get() for v in panel.pose[:3]]
+            end = SimpleNamespace(x=center.x + 10, y=center.y)
+            panel.drag_primary(end)
+            panel.release_mount(end)
+            self.assertTrue(panel.has_point)
+            self.assertFalse(panel.follow_pointer)
+            self.assertNotEqual(first, [v.get() for v in panel.pose[:3]])
+            origin = np.array([float(v.get()) for v in panel.pose[:3]])
+            angles = [float(v.get()) for v in panel.pose[3:]]
+            forward = np.array(mount_axes(angles)[0])
+            # The back of the sensor touches the sphere and points radially outward.
+            np.testing.assert_allclose(origin - 2 * TRANSDUCER_HALF_DEPTH * forward,
+                                       .1 * forward, atol=1e-6)
+            panel.pose[3].set("45")
+            panel.draw()
+            self.assertIn("link (local)", panel.tip["text"])
+            self.assertIn("Yaw 45.0°", panel.tip["text"])
+            self.assertEqual(panel.doc.path.read_bytes(), saved)
+            self.assertFalse(panel.mounts)
+            panel.apply_mount()
+            self.assertEqual(panel.mounts["sensor"]["angles"], [45, angles[1]])
+            mounted = panel.doc.path.read_bytes()
+            panel.edit_component("camera")
+            panel.start_drag(end)
+            self.assertTrue(panel.has_point)
+            camera_origin = np.array([float(v.get()) for v in panel.pose[:3]])
+            self.assertAlmostEqual(np.linalg.norm(camera_origin), .1 + 2 * CAMERA_HALF_DEPTH, places=5)
+            panel.start_drag(SimpleNamespace(x=-10000, y=-10000))
+            self.assertFalse(panel.has_point)
+            panel.pose[0].set("0.03")
+            panel.draw()
+            self.assertIn("Inspection camera", panel.tip["text"])
+            panel.cancel_mount()
+            self.assertEqual(panel.doc.path.read_bytes(), mounted)
+            self.assertFalse(panel.tip.winfo_manager())
+
     def test_fixed_urdf_link_accepts_a_mount(self):
         import mujoco
 
