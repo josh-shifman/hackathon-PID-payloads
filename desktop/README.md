@@ -1,6 +1,25 @@
 # Actuate robotics workspace
 
-Open **PID Component Library.exe** on Windows. From the checkout, double-click **Launch Component Library.cmd**. The desktop has **Simulation** and **Component library** tabs. On first launch the simulation opens a stock TurtleBot3 Burger with no library hardware attached.
+## Windows setup
+
+For the source app, install 64-bit Python 3.13 with Tcl/Tk and Node.js LTS with `node` on PATH. From the checkout, run these commands once, and repeat the install command after dependency updates.
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r desktop/requirements.txt
+```
+
+Double-click **Launch Component Library.cmd** to open **Projects**. In a project, **Alloy Run Review** is the tab immediately after **IDE**. Each Windows user connects their own Alloy account from **Alloy feedback**.
+
+## Test the selected robot and get Alloy feedback
+
+1. Open a robot in **Simulation**. To exercise the entire firmware loop, choose **Open an example… → Sensor bench demo**. For a custom assembly, apply the rangefinder mount, add the range test target, attach the Uno's compiled HEX and save its wiring. The review runs the attached binary, including when a different sketch is open in VS Code.
+2. In **Alloy Run Review**, edit the thresholds and choose **Run tests**. The app selects checks from the assembled model and remembers the limits for that robot and sensor configuration. The example thresholds are editable project defaults. The run starts from the model's initial state and has its own simulation clock.
+3. Inspect **Measurements** and **Sample log**. Click a point on the chart to open the corresponding log page. Runs retain their original thresholds in the local workspace. Switching robots or changing a threshold for the next run preserves earlier measurements.
+4. In **Alloy feedback**, enter the MCP URL from your organisation's Alloy settings and choose **Connect Alloy**. Sign in in your browser. The app discovers the tools enabled for your organisation and keeps OAuth credentials in your OS credential store. **Sign out** clears those local credentials. The Australian endpoint is `https://aus.usealloy.ai/mcp`. [Alloy MCP setup](https://docs.usealloy.ai/docs/integrations/coding-agents)
+5. Select a recorded run and choose **Get feedback for selected run**. The investigation automatically includes the recorded robot, selected sensor, model sensors and cameras, and each test's purpose, threshold and result. Use **Show robot, tests and sensor readings sent for investigation** to see the expectations beside timestamped readings. The range bench includes the commanded distance alongside the measured distance. Controller PWM appears separately in the run samples. Responses are saved against the originating run. To investigate an uploaded recording, choose **Export run as MCAP…**, upload it in Alloy, and enter its mission ID. Organisations exposing only report or mission reads can retrieve an existing result by its ID. If Alloy returns a job ID and advertises a status tool, that tool can retrieve its result. [Alloy recording uploads](https://docs.usealloy.ai/docs/storage/getting-started)
+
+**What gets scored.** Every run counts physics warnings. Articulated models also measure peak body displacement from the initial pose. Sensors add finite-data coverage, scalar rangefinders add return coverage, and cameras add final-frame brightness contrast. A site-bound HC-SR04 with a movable test target adds error against the 47 cm, 10 cm, 47 cm sequence. A wired Uno with compiled firmware adds near response and steady-state PWM checks. Response time is measured from the near command to the first of three consecutive samples at or below the near-duty threshold, following an active far output. Steady-state means use the final 100 ms of each phase. A missing return or missing response fails its corresponding measurement.
 
 ## Projects
 
@@ -10,8 +29,10 @@ Each project folder keeps its own robot, mounts, parts, wiring and firmware (`wo
 
 ## Build a robot assembly
 
+Sensor and camera placement snaps the back of the component to the robot surface under the pointer. The arrow follows the outward surface normal as you drag across faces. The popup reports the sensing or camera origin relative to the selected link, including the housing depth. Release to hold that pose, then choose **Apply mount** to attach it.
+
 1. In **Simulation**, choose **Import robot…**. For the supplied TurtleBot3 example, extract the entire stock archive, keep its XML files and `assets` folder together and choose `scene_turtlebot3_burger.xml`. Or choose **Open an example… → Clean TurtleBot3**. MJCF and URDF imports can include a mechanism and its assets. A standalone STL or OBJ becomes a fixed body named `chassis`. Its coordinates are interpreted in metres.
-2. Choose **+ Add component → HC-SR04 → Add to simulation**. Click the mounting point on the robot or select a **Parent body** and enter X, Y and Z in metres. Yaw rotates about the parent’s vertical axis. Zero yaw and pitch aim along its +X axis. Click **Apply mount**. For a repeatable TurtleBot front mount use `base`, position `0.09, 0, 0.10`, yaw `0` and pitch `0`.
+2. Choose **+ Add component → HC-SR04 → Add to simulation**. Drag the translucent green sensor along a robot surface. Its arrow shows the sensing direction. The popup shows the parent body, X/Y/Z in millimetres from that body’s origin, and yaw/pitch in degrees. Release to hold the preview. Fine-tune the position in metres or adjust the angles in the sidebar, then choose **Apply mount** or **Cancel placement**. Right-drag to orbit during placement. For a TurtleBot front mount, choose `base`, enter `0.09, 0, 0.10` metres and set yaw and pitch to zero to aim along the body’s +X axis.
 3. Choose **Add range test target**. The range readout appears below the viewport. Pick **Near** and **Far** to move the target to 10 or 47 cm along the current sensor ray. Another obstacle can return a closer measurement.
 4. Optionally add an **Inspection camera** through the library, position it on a link and apply its mount. Click **Camera** to cycle through available views. The camera follows that body as it moves.
 5. For firmware, select **Arduino Uno R3** in the library. Choose **Use example firmware** or attach your sketch and its compiled Uno application HEX. In Arduino IDE choose **Arduino Uno → Sketch → Export Compiled Binary**. Attach the .ino first and then the HEX without the bootloader. Replacing a sketch clears the previous binary.

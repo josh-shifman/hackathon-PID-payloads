@@ -15,6 +15,7 @@ from xml.etree.ElementTree import ParseError
 from catalogue_window import CatalogueError
 from core import CATALOG, ROOT, Workspace
 from editor_pane import EditorPane, configure_display
+from review_pane import RunReviewPane
 from illustration import draw
 from simulation import SimulationPanel
 from theme import (
@@ -132,6 +133,8 @@ class Library:
         # Firmware editor: embedded VS Code for the selected board (Windows; see editor_pane.py).
         self.editor = EditorPane(self.tabs, self)
         self.tabs.add(self.editor, text="IDE")
+        self.run_review = RunReviewPane(self.tabs, self)
+        self.tabs.add(self.run_review, text="Alloy Run Review")
         if project:
             self.workflow = WorkflowPanel(self.tabs, self)
             self.tabs.insert(0, self.workflow, text="Workflow")
@@ -152,12 +155,15 @@ class Library:
             child.destroy()
 
     def tab_changed(self, _):
-        if self.tabs.select() != str(self.simulation):
+        selected = self.tabs.select()
+        if selected != str(self.simulation):
             self.simulation.close_native()
-        if self.tabs.select() == str(self.editor):
+        if selected == str(self.editor):
             self.editor.after_idle(self.editor.activate)
-        elif self.tabs.select() == str(self.library):
+        elif selected == str(self.library):
             self.refresh()
+        elif selected == str(self.run_review):
+            self.run_review.activate()
 
     def catalog(self):
         self.clear(self.items)

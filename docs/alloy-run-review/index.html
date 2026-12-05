@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PID Payloads · Alloy run review</title>
+  <link rel="stylesheet" href="pane.css">
+  <script defer src="trace.js"></script>
+  <script defer src="pane.js"></script>
+</head>
+<body>
+  <header class="appbar">
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>PID Payloads</div>
+    <span class="workspace">Robotics workspace</span>
+    <span class="preview">Design preview</span>
+  </header>
+  <div class="notebook"><span>Simulation</span><span>Component library</span><strong>Alloy run review</strong></div>
+  <main>
+    <div class="context"><span>Sensor bench</span><b>/</b><span id="contextName">Run 001</span></div>
+    <div class="titlebar"><h1 id="heading">Near / far response</h1><button id="setupButton">Configure test</button></div>
+    <div id="review">
+      <div class="subnav"><button data-view="review">Telemetry</button><button data-view="logs">Sample log</button><button data-view="feedback">Alloy feedback</button></div>
+      <div class="columns">
+        <div>
+          <section class="card chart-card" id="telemetryCard">
+            <div class="card-head"><h2>Signal timeline</h2><div class="segments" aria-label="Time window"><button id="whole">Full run</button><button id="detail">Near step</button></div></div>
+            <div class="legend"><span class="range-key">Range</span><span class="pwm-key">PWM duty</span><span class="band-key">Response interval</span></div>
+            <canvas id="plot" role="img" aria-label="Range and PWM traces on aligned axes. The near target moves at 400 milliseconds and PWM goes low at 444 milliseconds."></canvas>
+            <div class="readout"><label for="cursor">Inspect sample</label><input id="cursor" type="range" step="2" min="2" max="1200" value="444"><output id="sampleValue" for="cursor"></output></div>
+          </section>
+          <section class="card" id="events">
+            <div class="card-head"><h2>Run events</h2><span class="small">Simulation time</span></div>
+            <button class="event" data-ms="400"><time>0.400 s</time><span>Near target commanded</span><small>47 → 10 cm</small></button>
+            <button class="event" data-ms="444"><time>0.444 s</time><span>PWM reached low threshold</span><small>0% duty</small></button>
+            <button class="event" data-ms="800"><time>0.800 s</time><span>Far target commanded</span><small>10 → 47 cm</small></button>
+          </section>
+          <section class="card" id="logCard" hidden>
+            <div class="card-head"><h2>Sample log</h2><span class="small">600 samples · 2 ms intervals</span></div>
+            <div class="readout log-controls"><label for="logTime">Around time (ms)</label><input type="number" id="logTime" min="2" max="1200" step="2" value="444"></div>
+            <div class="table-scroll"><table><thead><tr><th>Time (s)</th><th>Range (cm)</th><th>PWM (%)</th><th>Triggers</th><th>Echoes</th></tr></thead><tbody id="logRows"></tbody></table></div>
+          </section>
+        </div>
+        <aside>
+          <section class="card"><div class="card-head"><h2>Test checks</h2><span class="status" id="verdict"></span></div>
+            <div class="metric"><span class="small">Near-step response</span><div><strong id="responseMs"></strong><span>ms</span></div><p id="timingNote"></p></div>
+            <ul class="checks"><li><span>Response within budget</span><b id="timingMark"></b></li><li><span>Near duty ≤ 5%</span><b id="nearMark"></b></li><li><span>Far duty 59–67%</span><b id="farMark"></b></li></ul>
+          </section>
+          <section class="card cloud"><h2>Alloy feedback</h2><p id="connectionHint"></p><button class="primary" id="cloudAction"></button></section>
+        </aside>
+      </div>
+    </div>
+    <div id="setup" hidden>
+      <div class="columns">
+        <section class="card"><div class="card-head"><h2>Target sequence</h2><span class="small">1.200 s · Headless MuJoCo</span></div>
+          <div class="sequence"><div><small>0.000 s</small><strong>Far</strong><span>47 cm</span></div><div><small>0.400 s</small><strong>Near</strong><span>10 cm</span></div><div><small>0.800 s</small><strong>Far</strong><span>47 cm</span></div></div>
+          <h3>Recording</h3><dl><dt>Scene</dt><dd>Sensor bench</dd><dt>Controller</dt><dd>Arduino Uno R3 · RangeControl</dd><dt>Sensor</dt><dd>HC-SR04 · Single range ray</dd><dt>Sample interval</dt><dd>2 ms · Every physics tick</dd></dl>
+        </section>
+        <section class="card"><h2>Acceptance checks</h2><label class="field" for="budget">Maximum near-step response</label><select id="budget"><option value="30">30 ms</option><option value="50">50 ms</option><option value="75">75 ms</option></select>
+          <p>Time from the near command to the first of three consecutive PWM samples at or below 5%.</p><div class="rule"></div><h3>Steady-state duty</h3><p>Over the final 100 ms of each phase, near duty must average ≤ 5% and both far phases must average 59–67%.</p>
+          <button class="primary" id="runButton">Run test</button><p class="fine">This prototype replays the captured run and scores the selected budget.</p>
+        </section>
+      </div>
+    </div>
+    <div id="feedback" hidden>
+      <div class="subnav"><button data-view="review">Telemetry</button><button data-view="logs">Sample log</button><button data-view="feedback">Alloy feedback</button></div>
+      <div class="columns">
+        <section class="card"><div class="card-head"><h2>Run finding</h2><span class="badge">Illustrative Alloy response</span></div>
+          <h3 class="finding" id="findingTitle"></h3><p class="lead" id="findingBody"></p>
+          <div class="rule"></div><h3>Supporting evidence</h3><p class="small">Select a time to inspect the captured samples.</p>
+          <button class="event" data-log="402"><time>0.402 s</time><span>First near-range sample</span><small>10.0 cm</small></button>
+          <button class="event" data-log="442"><time>0.442 s</time><span>Output still active</span><small>64.0% duty</small></button>
+          <button class="event" data-log="444"><time>0.444 s</time><span>First sustained low sample</span><small>0% duty</small></button>
+        </section>
+        <aside><section class="card"><h2>Next test</h2><p>Repeat the near step at different offsets in the firmware loop. If the delay varies with the offset, inspect the 60 ms wait between range checks.</p><button id="inspectEvidence">Inspect response interval</button></section>
+          <section class="card"><h2>Evidence source</h2><dl class="stack"><dt>Run</dt><dd>001 · Sensor bench</dd><dt>Signals</dt><dd>Range, PWM, target events</dd><dt>Analysis scope</dt><dd>One run · No baseline</dd></dl></section></aside>
+      </div>
+    </div>
+    <footer><span>Local workspace</span><span>Measured simulation data · Mock Alloy session</span></footer>
+  </main>
+  <dialog id="connect"><form method="dialog"><div class="card-head"><h2 id="dialogTitle">Connect to Alloy</h2><button value="cancel" aria-label="Close">Close</button></div><p id="dialogText"></p><dl class="stack"><dt id="detailLabel"></dt><dd class="mono" id="detailValue"></dd></dl><button class="primary" id="confirm" value="confirm"></button></form></dialog>
+</body></html>
