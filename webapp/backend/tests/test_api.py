@@ -1,10 +1,10 @@
 NEW_PART = {
-    "id": "vl53l0x",
+    "id": "ina219",
     "kind": "sensor",
-    "name": "VL53L0X",
-    "subtitle": "Laser time-of-flight distance sensor",
+    "name": "INA219",
+    "subtitle": "Current sensor",
     "specs": {"Range": "up to 2 m"},
-    "vendors": [{"name": "Example shop", "url": "https://example.com/vl53l0x", "price": 2.5, "currency": "AUD"}],
+    "vendors": [{"name": "Example shop", "url": "https://example.com/ina219", "price": 2.5, "currency": "AUD"}],
 }
 
 
@@ -26,7 +26,7 @@ def test_dummy_parts_are_seeded_with_prices(client):
 
 def test_filter_and_search(client):
     boards = {p["id"] for p in client.get("/api/parts", params={"kind": "board"}).json()}
-    assert boards == {"uno-r3", "esp32-devkit"}
+    assert boards == {"uno-r3", "esp32-devkit", "esp32-feather"}
     assert [p["id"] for p in client.get("/api/parts", params={"q": "ultrasonic"}).json()] == ["hc-sr04"]
 
 
@@ -47,12 +47,12 @@ def test_model_file_download(client):
 def test_upload_waits_for_review_then_appears(client):
     created = client.post("/api/parts", json=NEW_PART)
     assert created.status_code == 201 and created.json()["approved"] is False
-    assert "vl53l0x" not in {p["id"] for p in client.get("/api/parts").json()}
-    assert "vl53l0x" in {p["id"] for p in client.get("/api/review").json()}
+    assert "ina219" not in {p["id"] for p in client.get("/api/parts").json()}
+    assert "ina219" in {p["id"] for p in client.get("/api/review").json()}
 
-    client.post("/api/parts/vl53l0x/approve")
+    client.post("/api/parts/ina219/approve")
     listed = {p["id"]: p for p in client.get("/api/parts").json()}
-    assert listed["vl53l0x"]["vendors"][0]["price"] == 2.5
+    assert listed["ina219"]["vendors"][0]["price"] == 2.5
 
     assert client.post("/api/parts", json=NEW_PART).status_code == 409
 

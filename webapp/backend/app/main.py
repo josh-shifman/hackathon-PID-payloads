@@ -16,7 +16,8 @@ from sqlalchemy import func, or_
 from sqlmodel import Session, col, select
 
 from app.db import get_session, init_db
-from app.images import MEDIA_DIR, ImageFetchError, image_from_vendor
+from app.images import MEDIA_DIR
+from app.pictures import add_pictures, fetch_missing_in_background
 from app.models import Part, PartIn, PartOut, Review, ReviewIn, ReviewOut
 from app.seed import seed
 
@@ -27,6 +28,7 @@ FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 async def lifespan(app: FastAPI):
     init_db()
     seed()
+    fetch_missing_in_background()
     yield
 
 
@@ -149,20 +151,7 @@ def add_review(part_id: str, item: ReviewIn, session: Session = Depends(get_sess
 def images_from_vendors(part_id: str, session: Session = Depends(get_session)):
     """Download the product picture from each vendor link (product pages only, not searches)."""
     part = get_part_or_404(session, part_id)
-    added, failed = [], []
-    for vendor in part.vendors:
-        try:
-            url = image_from_vendor(vendor["url"], f"{part.id}-{vendor['name']}")
-        except ImageFetchError as exc:
-            failed.append({"vendor": vendor["name"], "reason": str(exc)})
-            continue
-        if url not in part.images and url not in added:
-            added.append(url)
-    if added:
-        # Shop pictures first: they show the real product. Our renders stay as extras.
-        part.images = added + [u for u in part.images if u not in added]
-        session.add(part)
-        session.commit()
+    added, failed = add_pictures(session, part)
     return {"added": added, "failed": failed, "images": part.images}
 
 

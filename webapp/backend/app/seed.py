@@ -78,6 +78,7 @@ def seed() -> None:
             fields.setdefault("images", IMAGES.get(data["id"], []))
             session.add(Part(**fields, approved=True))
         session.commit()
-        if not session.exec(select(Review)).first():
-            session.add_all(Review(**r) for r in DUMMY_REVIEWS if session.get(Part, r["part_id"]))
-            session.commit()
+        reviewed = set(session.exec(select(Review.part_id)).all())
+        new_reviews = [r for r in DUMMY_REVIEWS if r["part_id"] not in reviewed and session.get(Part, r["part_id"])]
+        session.add_all(Review(**r) for r in new_reviews)
+        session.commit()

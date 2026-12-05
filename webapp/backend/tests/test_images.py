@@ -51,7 +51,7 @@ def test_fetch_from_vendors_and_png_thumbnail(client, monkeypatch, tmp_path):
         Image.new("RGB", (400, 300), "red").save(buf, "JPEG")
         return images.save_image(buf.getvalue(), name)
 
-    monkeypatch.setattr("app.main.image_from_vendor", fake_vendor)
+    monkeypatch.setattr("app.pictures.image_from_vendor", fake_vendor)
     monkeypatch.setattr("app.main.MEDIA_DIR", tmp_path)
 
     result = client.post("/api/parts/hc-sr04/images/from-vendors").json()

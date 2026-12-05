@@ -60,7 +60,9 @@ On a part page, **Get pictures from shop links** downloads the product photo fro
 link (`POST /api/parts/{id}/images/from-vendors`). It reads the page's standard `og:image` tag
 (Amazon: its main product image). It works for **product pages**, not store search pages, and
 some shops (Amazon especially) sometimes block it. Pictures are saved under
-`backend/data/media/` (not committed), so each computer fetches its own copy.
+`backend/data/media/` (not committed). On startup the server also fetches missing shop
+pictures in the background, so a fresh checkout fills them in by itself within a minute
+(turn off with `CATALOGUE_FETCH_PICTURES=0`).
 `GET /api/parts/{id}/image?w=300` returns any picture as a PNG; the desktop app uses it.
 
 Shop photos belong to the shops. Fine for a hackathon demo; check terms before a public launch.
