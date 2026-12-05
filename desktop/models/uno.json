@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "backend": "avr8js",
+  "mcu": "atmega328p",
+  "clock_hz": 16000000,
+  "flash_bytes": 32768,
+  "fqbn": "arduino:avr:uno"
+}

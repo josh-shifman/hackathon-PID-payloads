@@ -1,0 +1,51 @@
+[
+  {
+    "id": "uno-r3",
+    "kind": "board",
+    "name": "Arduino Uno R3",
+    "subtitle": "8-bit microcontroller",
+    "version": "1.0",
+    "description": "Runs the control sketch. Digital pins receive the sensor echo and send a PWM command to the robot adapter.",
+    "specs": {
+      "Processor": "ATmega328P · AVR",
+      "Clock": "16 MHz",
+      "Logic level": "5 V",
+      "Memory": "32 KB flash · 2 KB SRAM",
+      "Interfaces": "14 digital I/O · 6 analog inputs",
+      "Firmware target": "arduino:avr:uno · Intel HEX",
+      "Runtime": "AVR8js · integration required"
+    },
+    "model": "models/uno.json",
+    "source": "https://docs.arduino.cc/hardware/uno-rev3/",
+    "reference": "Arduino board documentation",
+    "provenance": "Board specifications from Arduino. The bundled profile configures an emulator."
+  },
+  {
+    "id": "hc-sr04",
+    "kind": "sensor",
+    "name": "HC-SR04",
+    "subtitle": "Ultrasonic range sensor",
+    "version": "1.0",
+    "description": "Reports distance as the duration of a digital echo pulse. The simulator takes a single ray along the sensor mount’s local +Z axis.",
+    "specs": {
+      "Quantity": "Distance · metres",
+      "Model range": "0.02–4.00 m",
+      "Interface": "5 V · VCC / TRIG / ECHO / GND",
+      "Trigger": "High for at least 10 µs",
+      "Echo duration": "58 µs per centimetre",
+      "Physics input": "MuJoCo site rangefinder",
+      "Model fidelity": "Ideal ray · uncalibrated"
+    },
+    "model": "models/rangefinder.xml",
+    "source": "https://docs.wokwi.com/parts/wokwi-hc-sr04",
+    "reference": "Sensor timing reference",
+    "provenance": "Timing follows the Wokwi HC-SR04 reference. Single-ray approximation omits beam width and reflections.",
+    "behavior": {
+      "min_m": 0.02,
+      "max_m": 4.0,
+      "echo_us_per_cm": 58,
+      "trigger_min_us": 10,
+      "out_of_range": "no_echo"
+    }
+  }
+]
