@@ -198,13 +198,20 @@ class Library:
             self.show_library(part_id)
 
         def use_model(key, filename, data):
-            # The library validates the file exactly like a manual import.
+            # Validate like a manual import before selecting the part for placement or wiring.
+            if filename in {"", ".", ".."} or "/" in filename or "\\" in filename:
+                raise ValueError("The catalogue returned an invalid model filename.")
             with tempfile.TemporaryDirectory() as folder:
                 path = Path(folder) / filename
                 path.write_bytes(data)
-                self.store.attach(key, "model", path)
-            self.show_library(key)
-            self.status.set(f"{PARTS[key]['name']} now uses the catalogue model")
+                try:
+                    self.store.attach(key, "model", path)
+                except ParseError as err:
+                    raise ValueError(f"Invalid model XML: {err}") from err
+            self.part_id = key
+            self.search.set("")
+            self.add()
+            self.status.set(f"Added {PARTS[key]['name']} from the shared catalogue")
 
         self.catalogue = CataloguePanel(self.tabs, local_ids=PARTS, open_local=open_local, use_model=use_model)
         self.tabs.add(self.catalogue, text="Shared catalogue")
