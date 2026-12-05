@@ -26,6 +26,7 @@ from theme import (
     frame,
     label,
     scroll_panel,
+    wrap_to_width,
     setup,
 )
 
@@ -137,12 +138,15 @@ class Library:
     def tab_changed(self, _):
         if self.tabs.select() != str(self.simulation):
             self.simulation.close_native()
+        if self.tabs.select() == str(self.library):
+            self.refresh()
         if self.tabs.select() == str(self.editor):
             self.editor.after_idle(self.editor.activate)
 
     def catalog(self):
         self.clear(self.items)
         found = False
+        picks = self.store.picks()
         for k, c in PARTS.items():
             if (
                 self.search.get().lower()
@@ -154,7 +158,8 @@ class Library:
             # A label, not tk.Button: macOS draws buttons white and ignores bg colours.
             b = tk.Label(
                 self.items,
-                text=c["name"] + "\n" + KINDS[c["kind"]],
+                text=c["name"] + "\n" + KINDS[c["kind"]]
+                + ("\nIn assembly" if self.is_in_assembly(k, picks) else ""),
                 font=("Segoe UI", 11),
                 justify="left",
                 anchor="w",
@@ -168,7 +173,7 @@ class Library:
             if not selected:
                 b.bind("<Enter>", lambda _e, w=b: w.configure(bg=FIELD))
                 b.bind("<Leave>", lambda _e, w=b: w.configure(bg=PANEL))
-            b.pack(fill="x", pady=1)
+            wrap_to_width(b, inset=30).pack(fill="x", pady=1)
         if not found:
             label(self.items, "No matching components", color=MUTED).pack(anchor="w")
 
@@ -200,10 +205,14 @@ class Library:
         self.tabs.add(self.catalogue, text="Shared catalogue")
         self.tabs.select(self.catalogue)
 
+    def is_in_assembly(self, part_id, picks):
+        kind = PARTS[part_id]["kind"]
+        if kind == "camera":
+            return kind in self.simulation.mounts
+        return picks.get(kind) == part_id
+
     def included(self):
-        if self.part["kind"] == "camera":
-            return "camera" in self.simulation.mounts
-        return self.store.picks().get(self.part["kind"]) == self.part_id
+        return self.is_in_assembly(self.part_id, self.store.picks())
 
     def refresh(self):
         self.editor.refresh()
@@ -216,12 +225,17 @@ class Library:
         head = frame(self.detail)
         head.pack(fill="x", pady=(3, 5))
         label(head, c["name"], 24, bold=True).pack(side="left")
+        actions = frame(head)
+        actions.pack(side="right")
+        attached = self.included()
         button(
-            head,
-            "Configure in simulation" if self.included() else "Add to simulation",
+            actions,
+            "Configure in simulation" if attached else "Add to simulation",
             self.add,
             True,
-        ).pack(side="right")
+        ).pack(fill="x")
+        if attached:
+            button(actions, "Remove from assembly", self.remove).pack(fill="x", pady=(4, 0))
         label(self.detail, c["description"], 11, MUTED, wraplength=610).pack(
             anchor="w", pady=(0, 15)
         )
@@ -269,11 +283,8 @@ class Library:
                 button(self.detail, "Use example firmware", self.example_firmware).pack(
                     anchor="w"
                 )
-        if self.included():
-            button(self.detail, "Remove from assembly", self.remove).pack(
-                anchor="w", pady=(12, 0)
-            )
         self.simulation.update_summary()
+        self.simulation.update_firmware_controls()
 
     def close_project(self):
         """Close this project and go back to the Home screen."""
@@ -312,18 +323,19 @@ class Library:
         else:
             self.add()
 
-    def attach(self, role):
+    def attach(self, role, part_id=None):
+        part_id = part_id or self.part_id
         pattern = {
             "source": "*.ino",
             "firmware": "*.hex",
-            "model": "*.json" if self.part["kind"] == "board" else "*.xml",
+            "model": "*.json" if PARTS[part_id]["kind"] == "board" else "*.xml",
         }[role]
         name = filedialog.askopenfilename(
             parent=self.root, filetypes=[(role.title(), pattern)]
         )
         if name:
             try:
-                self.store.attach(self.part_id, role, Path(name))
+                self.store.attach(part_id, role, Path(name))
             except (ValueError, OSError, sqlite3.Error, ParseError) as err:
                 messagebox.showerror(
                     "Could not attach file", str(err), parent=self.root

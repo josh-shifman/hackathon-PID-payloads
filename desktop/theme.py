@@ -94,6 +94,18 @@ def label(parent, text="", size=10, color=TEXT, bold=False, **kw):
     )
 
 
+def wrap_to_width(widget, inset=6):
+    """Wrap a horizontally filled label to its allocated width, including after DPI changes."""
+    def fit(event):
+        width = max(1, event.width - inset)
+        if int(widget.cget("wraplength")) != width:
+            widget.configure(wraplength=width)
+
+    widget.configure(width=1, wraplength=180)
+    widget.bind("<Configure>", fit, add="+")
+    return widget
+
+
 def button(parent, text, command, primary=False):
     return ttk.Button(
         parent,
