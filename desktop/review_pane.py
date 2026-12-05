@@ -14,7 +14,7 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 
 import alloy_mcp
-from review_run import CHECKS, assembly, export_mcap, limits_for, measure
+from review_run import CHECKS, assembly, export_mcap, limits_for, measure, review_context
 from theme import ACCENT, BG, FIELD, MUTED, PANEL, TEXT, button, frame, label, scroll_panel
 
 SIGNALS = {"pwm_pct": "PWM duty (%)", "range_cm": "Sensor range (cm)", "target_cm": "Target distance (cm)",
@@ -148,8 +148,15 @@ class RunReviewPane(ttk.Frame):
         self.reference.pack(fill="x", pady=3)
         self.ask = button(cloud, "Get feedback for selected run", self.feedback, True)
         self.ask.pack(anchor="w", pady=4)
-        label(cloud, "Investigations send the run ID, test limits, measurements and a timestamped log excerpt.",
-              color=MUTED, wraplength=490).pack(anchor="w")
+        self.preview_visible = tk.BooleanVar(value=False)
+        self.preview_toggle = ttk.Checkbutton(cloud, text="Show robot, tests and sensor readings sent for investigation",
+                                              variable=self.preview_visible, command=self.show_context)
+        self.preview_toggle.pack(anchor="w", pady=4)
+        self.preview_toggle.state(["disabled"])
+        preview_slot = frame(cloud)
+        preview_slot.pack(fill="x")
+        self.preview_frame = frame(preview_slot)
+        self.preview = self.text_area(self.preview_frame, height=10)
         self.reply = self.text_area(cloud, height=10)
         self.network_controls()
         self.reload_history()
@@ -284,8 +291,47 @@ class RunReviewPane(ttk.Frame):
         self.chart()
         self.show_log(0)
         self.export_button.state(["!disabled"])
+        self.preview_toggle.state(["!disabled"])
+        self.show_context()
         self.network_controls()
         self.show_replies()
+
+    def show_context(self):
+        if not self.preview_visible.get() or not self.selected_run:
+            self.preview_frame.pack_forget()
+            return
+        context = review_context(self.selected_run)
+        lines = [f"Robot  ·  {context['robot']}"]
+        part = context["selected_sensor"]
+        if part:
+            lines.append(f"Library sensor  ·  {part['name']} ({part['model_sensor'] or 'no matching mount in this run'})")
+        lines.extend(["", "Tests"])
+        for check in context["checks"].values():
+            actual = "Not evaluated"
+            if "passed" in check:
+                value = check["value"]
+                actual = "No reading" if value is None else f"{value:.5g} {check['unit']}"
+                actual += " · Pass" if check["passed"] else " · Fail"
+            lines.extend([check["label"], check["purpose"],
+                          f"Expected {check['op']} {check['limit']:g} {check['unit']}   ·   {actual}", ""])
+        lines.append("Sensor and camera readings")
+        if not context["sensor_channels"]:
+            lines.append("No sensor or camera in this run.")
+        for channel in context["sensor_channels"]:
+            lines.extend([f"{channel['name']}  ·  {channel['type']}", channel["expected"]])
+            if not channel["readings"]:
+                lines.append("No individual readings saved for this channel.")
+            for reading in channel["readings"]:
+                value = reading["value"]
+                if isinstance(value, list):
+                    observed = ", ".join("missing" if v is None else f"{v:.5g}" for v in value)
+                else:
+                    observed = "missing" if value is None else f"{value:.5g}"
+                target = f"   ·   target {reading['target_cm']:g} cm" if "target_cm" in reading else ""
+                lines.append(f"  {reading['time_s']:.3f} s   {observed} {channel['unit']}{target}")
+            lines.append("")
+        self.put(self.preview, "\n".join(lines))
+        self.preview_frame.pack(fill="x")
 
     def chart(self):
         self.plot.delete("all")

@@ -34,7 +34,7 @@ class ReviewTests(unittest.TestCase):
             model = mujoco.MjModel.from_xml_string("""<mujoco><worldbody>
               <camera name="inspection" pos="0 0 1"/><site name="ray"/>
               <body name="target" mocap="true" pos="0 0 .5"><geom type="sphere" size=".04"/></body></worldbody>
-              <sensor><rangefinder name="distance" site="ray"/></sensor></mujoco>""")
+              <sensor><rangefinder name="distance" site="ray"/><accelerometer name="imu" site="ray"/></sensor></mujoco>""")
             sim = SimpleNamespace(model=model, doc=None, title=SimpleNamespace(get=lambda:"probe"), scene="probe.xml")
             config, manifest, assets, _ = assembly(sim, store)
             self.assertEqual(set(config["checks"]), {"warnings", "finite", "returns", "contrast"})
@@ -46,10 +46,59 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(run["checks"]["returns"]["value"], 100)
             self.assertAlmostEqual(run["samples"][0]["range_cm"], 46)
             self.assertIn("camera_contrast_pct", run["samples"][-1])
+            evidence = alloy_mcp.evidence(run)
+            self.assertIsNone(evidence["selected_sensor"])
+            distance, imu, camera = evidence["sensor_channels"]
+            self.assertEqual((distance["name"], distance["unit"]), ("distance", "cm"))
+            self.assertAlmostEqual(distance["readings"][0]["value"], 46)
+            self.assertNotIn("target_cm", distance["readings"][0])
+            self.assertEqual((imu["name"], imu["type"], imu["unit"]), ("imu", "accelerometer", "m/s²"))
+            self.assertEqual(len(imu["readings"][0]["value"]), 3)
+            self.assertEqual(camera["readings"], [{"time_s": run["samples"][-1]["time_s"],
+                                                   "value": run["samples"][-1]["camera_contrast_pct"]}])
             partial = measure(snapshot, config, manifest, assets, limits, cancelled, lambda _: cancelled.set())
             self.assertEqual(partial["status"], "cancelled")
             self.assertEqual(partial["checks"], {})
             self.assertGreater(len(partial["samples"]), 0)
+            pending = alloy_mcp.evidence(partial)
+            self.assertEqual(set(pending["checks"]), set(limits))
+            self.assertNotIn("passed", pending["checks"]["contrast"])
+            self.assertEqual(pending["sensor_channels"][-1]["readings"], [])
+
+            # Older runs saved ray and camera aggregates, but no raw IMU components.
+            del run["sensor_channels"], run["test_plan"], config["sensor_types"]
+            archived = alloy_mcp.evidence(run)
+            self.assertAlmostEqual(archived["sensor_channels"][0]["readings"][0]["value"], 46)
+            self.assertEqual(archived["sensor_channels"][1]["readings"], [])
+            self.assertEqual(archived["sensor_channels"][2]["readings"], camera["readings"])
+            self.assertEqual(archived["checks"], evidence["checks"])
+
+    @unittest.skipUnless(importlib.util.find_spec("mujoco"), "requires MuJoCo")
+    def test_multiple_rays_preserve_individual_hits_and_misses(self):
+        import mujoco
+        with ExitStack() as stack:
+            folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            store = Workspace(folder/"db")
+            stack.callback(store.db.close)
+            store.select("hc-sr04")
+            model = mujoco.MjModel.from_xml_string("""<mujoco><worldbody>
+              <site name="a"/><site name="b" pos="1 0 0"/>
+              <body mocap="true" pos="0 0 .5"><geom type="sphere" size=".04"/></body></worldbody>
+              <sensor><rangefinder name="front" site="a"/><rangefinder name="side" site="b"/></sensor></mujoco>""")
+            sim = SimpleNamespace(model=model, doc=None, title=SimpleNamespace(get=lambda: "two rays"), scene="probe.xml")
+            config, manifest, assets, _ = assembly(sim, store)
+            snapshot = folder/"probe.mjb"
+            mujoco.mj_saveModel(model, str(snapshot))
+            limits = limits_for(config["checks"], {"returns": 60})
+            run = measure(snapshot, config, manifest, assets, limits, threading.Event(), lambda _: None)
+            evidence = alloy_mcp.evidence(run)
+            self.assertIsNone(evidence["selected_sensor"]["model_sensor"])
+            self.assertEqual(evidence["checks"]["returns"]["value"], 50)
+            self.assertFalse(evidence["checks"]["returns"]["passed"])
+            front, side = evidence["sensor_channels"]
+            self.assertAlmostEqual(front["readings"][0]["value"], 46)
+            self.assertTrue(side["readings"])
+            self.assertTrue(all(r["value"] is None for r in side["readings"]))
 
     def test_thresholds_and_endpoint(self):
         for value in ("NaN", "-1", "inf", "unknown", "101"):
@@ -80,6 +129,7 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(ui.tabs.index(review), ui.tabs.index(ui.editor)+1)
             self.assertIn("latency", review.fields)
             review.fields["latency"].set("50")
+            review.fields["error"].set("1.25")
             review.start()
             self.assertTrue(review.running, review.notice.get())
             # Replacing the robot during a run must leave the original snapshot and labels intact.
@@ -106,6 +156,20 @@ class ReviewTests(unittest.TestCase):
             excerpt = json.loads(request["prompt"].split("\n", 1)[1])
             self.assertEqual(excerpt["run_id"], run["id"])
             self.assertIn(run["samples"][221], excerpt["sample_excerpt"])
+            self.assertEqual(excerpt["robot"], run["assembly"]["robot"])
+            self.assertEqual(excerpt["selected_sensor"]["name"], "HC-SR04")
+            channel = next(s for s in excerpt["sensor_channels"] if s["name"] == excerpt["selected_sensor"]["model_sensor"])
+            self.assertIn("1.25 cm", channel["expected"])
+            for reading in channel["readings"]:
+                self.assertAlmostEqual(reading["target_cm"], reading["value"])
+            self.assertEqual({r["target_cm"] for r in channel["readings"]}, {10, 47})
+            self.assertEqual(excerpt["checks"]["latency"]["signals"], ["target_cm", "pwm_pct"])
+            self.assertTrue(all(check["purpose"] for check in excerpt["checks"].values()))
+            review.preview_toggle.invoke()
+            preview = review.preview.get("1.0", "end")
+            self.assertIn("HC-SR04", preview)
+            self.assertIn("Expected ≤ 50 ms", preview)
+            self.assertIn("target 10 cm", preview)
 
             if importlib.util.find_spec("mcap"):
                 from mcap.reader import make_reader
@@ -115,7 +179,11 @@ class ReviewTests(unittest.TestCase):
                     reader = make_reader(stream)
                     data = [json.loads(msg.data) for _,_,msg in reader.iter_messages(topics=["/pid/samples"])]
                     self.assertEqual(data, run["samples"])
-                    self.assertEqual(next(reader.iter_metadata()).metadata["run_id"], run["id"])
+                    metadata = next(reader.iter_metadata()).metadata
+                    self.assertEqual(metadata["run_id"], run["id"])
+                    self.assertEqual(json.loads(metadata["selected_sensor"]), excerpt["selected_sensor"])
+                    samples = [json.loads(msg.data) for _,_,msg in reader.iter_messages(topics=["/pid/sensor_readings"])]
+                    self.assertTrue(any(s.get("target_cm") == 10 and abs(s["components"][0] - 10) < 1e-6 for s in samples))
             second = tk.Toplevel(root)
             reopened = Library(second, store)
             self.assertEqual(reopened.run_review.selected_run["id"], run["id"])

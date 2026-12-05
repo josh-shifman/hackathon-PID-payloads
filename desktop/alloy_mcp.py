@@ -10,6 +10,8 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
+from review_run import review_context
+
 DEFAULT_ENDPOINT = "https://aus.usealloy.ai/mcp"
 CALLBACK = "http://127.0.0.1:46781/callback"
 
@@ -176,9 +178,10 @@ def evidence(run):
     for second in times:
         center = round(second / run["timestep_s"]) - 1
         indices.update(range(max(0, center-2), min(len(rows), center+4)))
-    return {"run_id": run["id"], "status": run.get("status", "complete"), "robot": run["assembly"]["robot"], "firmware_sha256": run["assembly"]["firmware_sha256"],
+    return {**review_context(run), "run_id": run["id"], "status": run.get("status", "complete"),
+            "firmware_sha256": run["assembly"]["firmware_sha256"],
             "scene_sha256": run["scene_sha256"], "timestep_s": run["timestep_s"], "sample_count": len(rows),
-            "checks": run["checks"], "target_events": run["events"], "sample_excerpt": [rows[i] for i in sorted(indices)]}
+            "target_events": run["events"], "sample_excerpt": [rows[i] for i in sorted(indices)]}
 
 
 def arguments(tool, run, reference):
@@ -196,7 +199,9 @@ def arguments(tool, run, reference):
                 prompt_key = string_fields[0]
         if not prompt_key:
             raise ValueError(f"No supported text input in {tool.name}. Advertised fields: {', '.join(properties)}.")
-        fields[prompt_key] = ("Review this measured MuJoCo run. Identify failed checks, cite simulation timestamps "
+        fields[prompt_key] = ("Review this measured MuJoCo run. Compare the recorded sensor readings with their "
+                              "expectations and each completed check with its saved limit. Distinguish sensor readings "
+                              "from controller outputs. Identify failed checks, cite simulation timestamps "
                               "in the form [t=0.444s], "
                               "distinguish observations from hypotheses and suggest one next test. Reply here. "
                               "Do not modify missions, reports or devices.\n"
