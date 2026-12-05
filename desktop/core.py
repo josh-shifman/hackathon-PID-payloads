@@ -132,7 +132,33 @@ class Workspace:
                 CREATE TABLE IF NOT EXISTS files(part TEXT, role TEXT, name TEXT, body BLOB,
                                                  PRIMARY KEY(part, role));
                 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+                CREATE TABLE IF NOT EXISTS catalogue_parts(
+                    id TEXT PRIMARY KEY, catalogue_url TEXT NOT NULL, bundle TEXT NOT NULL
+                );
             """)
+
+    def save_catalogue_part(self, part_id, catalogue_url, bundle):
+        if (
+            not isinstance(bundle, dict)
+            or bundle.get("format") != "pid-part/1"
+            or bundle.get("id") != part_id
+            or any(not isinstance(bundle.get(key), str) or not bundle[key]
+                   for key in ("name", "kind", "version"))
+        ):
+            raise ValueError("The catalogue returned an invalid part bundle.")
+        with self.db:
+            self.db.execute(
+                """INSERT INTO catalogue_parts (id, catalogue_url, bundle) VALUES (?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET
+                   catalogue_url = excluded.catalogue_url, bundle = excluded.bundle""",
+                (part_id, catalogue_url, json.dumps(bundle)),
+            )
+
+    def catalogue_parts(self):
+        return {
+            row["id"]: (row["catalogue_url"], json.loads(row["bundle"]))
+            for row in self.db.execute("SELECT * FROM catalogue_parts ORDER BY id")
+        }
 
     def picks(self):
         return dict(self.db.execute("SELECT kind, part FROM picks"))

@@ -33,6 +33,23 @@ class WorkspaceTests(unittest.TestCase):
         self.db.attach("uno-r3", "firmware", self.hex)
         self.db.save_bindings(self.values)
 
+    def test_saved_catalogue_part_remains_private_and_keeps_its_bundle(self):
+        bundle = {
+            "format": "pid-part/1", "id": "wheel-65mm", "kind": "wheel", "name": "65 mm wheel",
+            "version": "1.2", "model_file": "wheel.xml", "model_content": "<mujoco/>",
+            "profile": {"name": "Standard", "params": {"diameter": 0.065}},
+        }
+        another_project = Workspace(self.folder / "second.sqlite")
+        self.addCleanup(another_project.db.close)
+        self.db.save_catalogue_part("wheel-65mm", "http://localhost:8000", bundle)
+        with self.assertRaises(ValueError):
+            self.db.save_catalogue_part("wheel-65mm", "http://localhost:8000", {})
+        reopened = Workspace(self.folder / "catalog.sqlite")
+        self.addCleanup(reopened.db.close)
+        self.assertEqual(reopened.catalogue_parts()["wheel-65mm"], ("http://localhost:8000", bundle))
+        self.assertEqual(another_project.catalogue_parts(), {})
+        self.assertEqual(reopened.picks(), {})
+
     def test_export_and_reopen(self):
         self.prepare()
         self.db.save_bindings(dict(self.values, site="tool_mount"))

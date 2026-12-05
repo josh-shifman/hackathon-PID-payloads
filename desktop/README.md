@@ -42,6 +42,10 @@ uv run uvicorn app.main:app
 
 Open **Component library → Browse shared catalogue…**. It opens as a **Shared catalogue** tab next to the others, where you can search parts, filter by type, view specifications, pictures, prices and vendor links, read or post reviews, and download available model files. **Open in library** takes a supported part back to the desktop picker for placement or wiring. The Uno R3 and HC-SR04 have working runtime adapters; for those, **Add to simulation** validates the catalogue model, adds the part and opens placement or wiring in Simulation. **Export part bundle…** saves a part's model, behaviour and profile as one JSON file. Parts such as the 65 mm wheel need a desktop simulation adapter before they can be added as components. Entries marked **Example data** use illustrative specifications and prices.
 
+To save a part from the website, open Actuate and the destination project, then click **Add to Actuate** on the website’s part page. Switch to the desktop app and confirm the named project. If Actuate is on the Projects screen, open the project you want and accept the prompt there. The original bundle, including its ID, version, model and profile, is stored in that project’s workspace database. **Component library → Saved from catalogue** shows saved parts, **View prices and vendors** opens their current catalogue listing, and **Add to simulation** is available for compatible saved models.
+
+The browser handoff uses loopback port `8769`. Keep Actuate running when you click the website button. Open the same catalogue that Actuate is configured to use.
+
 The service defaults to `http://localhost:8000`. To use a teammate’s running service, set `PID_CATALOGUE_URL` before launching the desktop app. Offline robot editing and firmware simulation use the local workspace. To open just the catalogue window, run `python desktop/catalogue_window.py` from the checkout. See the [catalogue service guide](../webapp/README.md) for database setup and publishing.
 
 ## Simulation and export

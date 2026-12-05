@@ -2,14 +2,17 @@
 
 import argparse
 import os
+from queue import Empty
 import sqlite3
 import tempfile
 import tkinter as tk
 import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from urllib.parse import quote
 from xml.etree.ElementTree import ParseError
 
+from catalogue_window import CatalogueError
 from core import CATALOG, ROOT, Workspace
 from editor_pane import EditorPane, configure_display
 from illustration import draw
@@ -62,6 +65,8 @@ class Library:
         self.project, self.on_close = project, on_close
         self.part_id = "uno-r3"
         self.inspected_actuator = None
+        self.inspected_catalogue_part = None
+        self.saved_parts = workspace.catalogue_parts() if project else {}
         self.status = tk.StringVar(value="Local workspace")
         self.search = tk.StringVar()
         self.binding_fields = {
@@ -164,7 +169,8 @@ class Library:
             if query in title.casefold():
                 self.catalog_row(
                     title + ("\nIn assembly" if self.is_in_assembly(key, picks) else ""),
-                    self.inspected_actuator is None and key == self.part_id,
+                    self.inspected_actuator is None
+                    and self.inspected_catalogue_part is None and key == self.part_id,
                     lambda key=key: self.inspect(key),
                 )
                 found = True
@@ -181,7 +187,20 @@ class Library:
                     name, key == self.inspected_actuator,
                     lambda key=key: self.inspect_actuator(key),
                 )
-        if not found and not actuators:
+        saved = [
+            (key, bundle) for key, (_, bundle) in self.saved_parts.items()
+            if query in f"{bundle['name']} {bundle['kind']} {key}".casefold()
+        ]
+        if saved:
+            label(self.items, "Saved from catalogue", 10, MUTED, bold=True).pack(
+                anchor="w", pady=(12, 4)
+            )
+            for key, bundle in saved:
+                self.catalog_row(
+                    bundle["name"], key == self.inspected_catalogue_part,
+                    lambda key=key: self.inspect_catalogue_part(key),
+                )
+        if not found and not actuators and not saved:
             label(self.items, "No matching components", color=MUTED).pack(anchor="w")
 
     def catalog_row(self, title, selected, command):
@@ -206,10 +225,12 @@ class Library:
             yield (simulation.doc.source, index, name), name
 
     def inspect_actuator(self, key):
+        self.inspected_catalogue_part = None
         self.inspected_actuator = key
         self.refresh()
 
     def inspect(self, key):
+        self.inspected_catalogue_part = None
         self.inspected_actuator = None
         self.part_id = key
         self.refresh()
@@ -230,6 +251,56 @@ class Library:
             lambda: self.simulation.show_actuator(index), True,
         ).pack(anchor="w", pady=(12, 0))
 
+    def inspect_catalogue_part(self, part_id):
+        self.inspected_actuator = None
+        self.inspected_catalogue_part = part_id
+        self.refresh()
+
+    def save_catalogue_part(self, part_id, catalogue_url, bundle):
+        self.store.save_catalogue_part(part_id, catalogue_url, bundle)
+        self.saved_parts[part_id] = (catalogue_url, bundle)
+        self.search.set("")
+        self.inspect_catalogue_part(part_id)
+        self.tabs.select(self.library)
+        self.status.set(f"Saved {bundle['name']} to {self.project.name}")
+
+    def show_saved_part(self):
+        part_id = self.inspected_catalogue_part
+        catalogue_url, bundle = self.saved_parts[part_id]
+        label(self.detail, "Saved from catalogue", 10, ACCENT).pack(anchor="w")
+        label(self.detail, bundle["name"], 24, bold=True).pack(anchor="w", pady=(3, 10))
+        label(self.detail, f"{bundle['kind']}  ·  Version {bundle['version']}", 11, MUTED).pack(anchor="w")
+        label(self.detail, f"Catalogue ID  {part_id}", 10, MUTED).pack(anchor="w", pady=(4, 0))
+        label(
+            self.detail, f"Model  {bundle.get('model_file') or 'No model provided'}", 11
+        ).pack(anchor="w", pady=(12, 4))
+        profile = bundle.get("profile")
+        if isinstance(profile, dict) and profile.get("name"):
+            label(self.detail, f"Saved profile  {profile['name']}", 11).pack(anchor="w")
+        for name, value in (bundle.get("specs") or {}).items():
+            label(self.detail, f"{name}  {value}", 10, MUTED, wraplength=550).pack(
+                anchor="w", pady=(3, 0)
+            )
+        actions = frame(self.detail)
+        actions.pack(fill="x", pady=(14, 4))
+        if part_id in CATALOG and bundle.get("model_file") and bundle.get("model_content"):
+            def add_saved():
+                try:
+                    self.use_catalogue_model(part_id, bundle["model_file"], bundle["model_content"])
+                except (OSError, sqlite3.Error, ValueError) as err:
+                    messagebox.showerror("Couldn't add this part", str(err), parent=self.root)
+
+            button(actions, "Add to simulation", add_saved, True).pack(side="left", padx=(0, 8))
+        else:
+            label(
+                self.detail, "Saved for this project. A desktop simulation adapter is unavailable.",
+                10, MUTED, wraplength=460,
+            ).pack(anchor="w", pady=(4, 0))
+        button(
+            actions, "View prices and vendors ↗",
+            lambda: webbrowser.open(f"{catalogue_url}/#/part/{quote(part_id, safe='')}"),
+        ).pack(side="left")
+
     def open_catalogue(self):
         """Show the shared catalogue in its own tab (created the first time)."""
         if getattr(self, "catalogue", None) is not None:
@@ -241,26 +312,33 @@ class Library:
             self.search.set("")
             self.show_library(part_id)
 
-        def use_model(key, filename, data):
-            # Validate like a manual import before selecting the part for placement or wiring.
-            if filename in {"", ".", ".."} or "/" in filename or "\\" in filename:
-                raise ValueError("The catalogue returned an invalid model filename.")
-            with tempfile.TemporaryDirectory() as folder:
-                path = Path(folder) / filename
-                path.write_bytes(data)
-                try:
-                    self.store.attach(key, "model", path)
-                except ParseError as err:
-                    raise ValueError(f"Invalid model XML: {err}") from err
-            self.inspected_actuator = None
-            self.part_id = key
-            self.search.set("")
-            self.add()
-            self.status.set(f"Added {PARTS[key]['name']} from the shared catalogue")
-
-        self.catalogue = CataloguePanel(self.tabs, local_ids=PARTS, open_local=open_local, use_model=use_model)
+        self.catalogue = CataloguePanel(
+            self.tabs, local_ids=PARTS, open_local=open_local, use_model=self.use_catalogue_model
+        )
         self.tabs.add(self.catalogue, text="Shared catalogue")
         self.tabs.select(self.catalogue)
+
+    def use_catalogue_model(self, key, filename, data):
+        # Validate like a manual import before selecting the part for placement or wiring.
+        if (not isinstance(filename, str) or filename in {"", ".", ".."}
+                or "/" in filename or "\\" in filename):
+            raise ValueError("The catalogue returned an invalid model filename.")
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        if not isinstance(data, bytes):
+            raise ValueError("The catalogue returned an invalid model file.")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / filename
+            path.write_bytes(data)
+            try:
+                self.store.attach(key, "model", path)
+            except ParseError as err:
+                raise ValueError(f"Invalid model XML: {err}") from err
+        self.inspected_actuator = self.inspected_catalogue_part = None
+        self.part_id = key
+        self.search.set("")
+        self.add()
+        self.status.set(f"Added {PARTS[key]['name']} from the shared catalogue")
 
     def is_in_assembly(self, part_id, picks):
         kind = PARTS[part_id]["kind"]
@@ -279,6 +357,9 @@ class Library:
             self.inspected_actuator = None
         self.catalog()
         self.clear(self.detail)
+        if self.inspected_catalogue_part is not None:
+            self.show_saved_part()
+            return
         if self.inspected_actuator is not None:
             self.show_actuator_details()
             return
@@ -534,6 +615,7 @@ def main():
             store.db.close()
         return
     shell = Shell(root)
+    shell.enable_catalogue_handoff()
     if args.project:
         shell.open_path(args.project)
     else:
@@ -546,10 +628,53 @@ class Shell:
 
     def __init__(self, root):
         self.root, self.library = root, None
+        self.catalogue_handoff = self.catalogue_job = None
         setup(root)
         root.geometry("1230x790")
         root.minsize(970, 660)
         root.protocol("WM_DELETE_WINDOW", self.quit)
+
+    def enable_catalogue_handoff(self):
+        from catalogue_handoff import CatalogueHandoff, HANDOFF_PORT
+        from catalogue_window import CatalogueClient
+
+        self.catalogue_client = CatalogueClient()
+        try:
+            self.catalogue_handoff = CatalogueHandoff(self.catalogue_client.base)
+        except OSError:
+            messagebox.showwarning(
+                "Website import unavailable",
+                f"Actuate couldn't listen on local port {HANDOFF_PORT}. "
+                "If another Actuate window is already running, confirm website imports there.",
+                parent=self.root,
+            )
+            return
+        self.catalogue_job = self.root.after(250, self.check_catalogue_handoff)
+
+    def check_catalogue_handoff(self):
+        if self.library is not None:
+            try:
+                part_id = self.catalogue_handoff.requests.get_nowait()
+            except Empty:
+                pass
+            else:
+                self.confirm_catalogue_import(part_id)
+        if self.catalogue_handoff is not None:
+            self.catalogue_job = self.root.after(250, self.check_catalogue_handoff)
+
+    def confirm_catalogue_import(self, part_id):
+        library = self.library
+        if not messagebox.askyesno(
+            "Add catalogue part",
+            f"Add {part_id} to the open project “{library.project.name}”?",
+            parent=self.root,
+        ):
+            return
+        try:
+            bundle = self.catalogue_client.bundle(part_id)
+            library.save_catalogue_part(part_id, self.catalogue_client.base, bundle)
+        except (ValueError, OSError, sqlite3.Error, CatalogueError) as err:
+            messagebox.showerror("Couldn't save catalogue part", str(err), parent=self.root)
 
     def show_home(self):
         from home import HomeScreen
@@ -600,6 +725,10 @@ class Shell:
             self.library.editor.close()
             self.library.simulation.close_native()
             self.library.store.db.close()
+        if self.catalogue_handoff is not None:
+            self.root.after_cancel(self.catalogue_job)
+            self.catalogue_handoff.close()
+            self.catalogue_handoff = None
         self.root.destroy()
 
 

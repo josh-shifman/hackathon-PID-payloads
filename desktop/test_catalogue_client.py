@@ -4,6 +4,12 @@ import json
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from queue import Empty
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import urlopen
+
+from catalogue_handoff import CatalogueHandoff
 
 from catalogue_window import CatalogueClient, CatalogueError, price_range, stars
 
@@ -79,3 +85,29 @@ class ClientTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BrowserHandoffTests(unittest.TestCase):
+    def test_only_matching_catalogue_requests_are_queued(self):
+        handoff = CatalogueHandoff("http://localhost:8000", port=0)
+        self.addCleanup(handoff.close)
+        endpoint = f"http://127.0.0.1:{handoff.server.server_port}/add-part"
+
+        def request(part, catalogue):
+            return urlopen(f"{endpoint}?{urlencode({'part': part, 'catalogue': catalogue})}", timeout=3)
+
+        for part, catalogue in (
+            ("wheel-65mm", "https://other.example"),
+            ("wheel-65mm", "http://localhost:9999"),
+            ("../wheel", "http://localhost:8000"),
+        ):
+            with self.assertRaises(HTTPError) as response:
+                request(part, catalogue)
+            self.assertEqual(response.exception.code, 400)
+            response.exception.close()
+        with self.assertRaises(Empty):
+            handoff.requests.get_nowait()
+
+        with request("wheel-65mm", "http://127.0.0.1:8000") as response:
+            self.assertEqual(response.status, 202)
+        self.assertEqual(handoff.requests.get_nowait(), "wheel-65mm")
