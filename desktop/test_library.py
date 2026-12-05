@@ -132,6 +132,32 @@ class WorkspaceTests(unittest.TestCase):
 
 
 class DesktopTests(unittest.TestCase):
+    def test_shared_catalogue_returns_to_the_local_component(self):
+        import tkinter as tk
+
+        from app import Library
+
+        with tempfile.TemporaryDirectory() as folder:
+            store = Workspace(Path(folder) / "library.sqlite")
+            root = tk.Tk()
+            try:
+                ui = Library(root, store)
+                ui.search.set("uno")
+                with patch("catalogue_window.CatalogueWindow") as window:
+                    ui.open_catalogue()
+                    options = window.call_args.kwargs
+                    self.assertIn("hc-sr04", options["local_ids"])
+                    self.assertNotIn("tt-motor", options["local_ids"])
+                    options["open_local"]("hc-sr04")
+                self.assertEqual(ui.tabs.select(), str(ui.library))
+                self.assertEqual(ui.part_id, "hc-sr04")
+                self.assertEqual(ui.search.get(), "")
+                self.assertEqual(store.picks(), {})
+                window.return_value.destroy.assert_called_once()
+            finally:
+                root.destroy()
+                store.db.close()
+
     def test_normal_upload_export_flow(self):
         import tkinter as tk
 

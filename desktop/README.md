@@ -11,6 +11,19 @@ Open **PID Component Library.exe** on Windows. From the checkout, double-click *
 5. For firmware, select **Arduino Uno R3** in the library. Choose **Use example firmware** or attach your sketch and its compiled Uno application HEX. In Arduino IDE choose **Arduino Uno → Sketch → Export Compiled Binary**. Attach the .ino first and then the HEX without the bootloader. Replacing a sketch clears the previous binary.
 6. Choose **Add to simulation** on the Uno. In **Controller wiring**, select a named actuator with a finite control range and set the trigger, echo and PWM pins. The example uses D7, D8 and D9. Choose **Save wiring → Run firmware**. The Uno is an emulated controller, so it needs wiring only. Its single PWM output maps from 0–100% across the actuator’s full control range. On the stock TurtleBot either wheel may be bound. Independent two-wheel firmware control needs a second output adapter.
 
+## Shared parts catalogue
+
+Start the catalogue service from the checkout with the commands below. It creates or opens the catalogue SQLite database. Both the website and the desktop catalogue read from the same API.
+
+```powershell
+cd webapp/backend
+uv run uvicorn app.main:app
+```
+
+Open **Component library → Browse shared catalogue…** to search parts, filter by type, view specifications, pictures, prices and vendor links, read or post reviews, and download available model files. **Open in library** takes a supported part back to the desktop picker for placement or wiring. The Uno R3 and HC-SR04 have working runtime adapters. Entries marked **Example data** use illustrative specifications and prices.
+
+The service defaults to `http://localhost:8000`. To use a teammate’s running service, set `PID_CATALOGUE_URL` before launching the desktop app. Offline robot editing and firmware simulation use the local workspace. To open just the catalogue window, run `python desktop/catalogue_window.py` from the checkout. See the [catalogue service guide](../webapp/README.md) for database setup and publishing.
+
 ## Simulation and export
 
 **Play**, **Step**, **Reset** and the actuator slider operate on the editor preview. Drag to orbit and scroll to zoom. **MuJoCo controls** opens the official MuJoCo viewer in the Simulation tab on Windows, with both native panels, including File, Physics, Rendering, Joint and Control. It starts its own live session from the assembled scene. **Return to editor** resumes the placement workspace. Runtime poses and viewer changes are local to that inspection session.

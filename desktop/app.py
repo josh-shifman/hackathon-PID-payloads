@@ -97,6 +97,9 @@ class Library:
         label(self.rail, "Components", 18, bold=True).pack(anchor="w")
         label(self.rail, "Search library", 10, MUTED).pack(anchor="w", pady=(16, 4))
         ttk.Entry(self.rail, textvariable=self.search).pack(fill="x")
+        button(self.rail, "Browse shared catalogue…", self.open_catalogue).pack(
+            fill="x", pady=(8, 0)
+        )
         self.items = frame(self.rail)
         self.items.pack(fill="x", pady=12)
         self.search.trace_add("write", lambda *_: self.catalog())
@@ -155,6 +158,17 @@ class Library:
     def inspect(self, key):
         self.part_id = key
         self.refresh()
+
+    def open_catalogue(self):
+        from catalogue_window import CatalogueWindow
+
+        def open_local(part_id):
+            self.search.set("")
+            self.show_library(part_id)
+            catalogue.destroy()
+            self.root.lift()
+
+        catalogue = CatalogueWindow(self.root, local_ids=PARTS, open_local=open_local)
 
     def included(self):
         if self.part["kind"] == "camera":
