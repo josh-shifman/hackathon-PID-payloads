@@ -59,9 +59,12 @@ class RobotBridge:
         self.mj = mujoco
         fragment = assets["sensor", "model"]
         name = ET.fromstring(fragment).find("sensor/rangefinder").attrib["name"]
-        self.model = mujoco.MjModel.from_xml_path(
-            str(scene), assets={"pid_range.xml": fragment}
-        )
+        if Path(scene).suffix == ".mjb":
+            self.model = mujoco.MjModel.from_binary_path(str(scene))
+        else:
+            self.model = mujoco.MjModel.from_xml_path(
+                str(scene), assets={"pid_range.xml": fragment}
+            )
         self.data = mujoco.MjData(self.model)
         self.range_id = self.model.sensor(name).id
         bindings = manifest["bindings"]

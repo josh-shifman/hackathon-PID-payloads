@@ -116,7 +116,7 @@ class RobotDesignTest(unittest.TestCase):
                 p.startup(None)
                 self.assertEqual(
                     [ui.tabs.tab(t, "text") for t in ui.tabs.tabs()],
-                    ["Simulation", "Component library", "IDE"],
+                    ["Simulation", "Component library", "IDE", "Alloy Run Review"],
                 )
                 base_sensors = p.model.nsensor
                 self.assertFalse(p.mounts)
@@ -203,13 +203,15 @@ class RobotDesignTest(unittest.TestCase):
             editor = ui.editor
             self.assertEqual(ui.tabs.select(), str(editor))
             source = "void setup() {}\nvoid loop() {}\n"
+            expected_source = source.encode("utf-8")
             if editor.buffer is not None:
                 open_external.assert_not_called()
                 self.assertEqual(editor.buffer.cget("state"), "normal")
                 editor.buffer.replace("1.0", "end-1c", source)
             else:
                 editor.sketch = folder / "Robot.ino"
-                editor.sketch.write_bytes(source.encode("utf-8"))
+                editor.sketch.write_text(source, encoding="utf-8")
+                expected_source = editor.sketch.read_bytes()
             firmware = store.asset("uno-r3", "firmware")[1]
             resume_compile = threading.Event()
             observed = {}
@@ -247,5 +249,5 @@ class RobotDesignTest(unittest.TestCase):
                 self.assertEqual(editor.events.get(timeout=30), ("done", "Simulation closed"))
             self.assertEqual(
                 observed,
-                {"scene": SAMPLE.stem, "source": source.encode("utf-8"), "actuator": "wheel_left"},
+                {"scene": SAMPLE.stem, "source": expected_source, "actuator": "wheel_left"},
             )
