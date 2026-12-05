@@ -19,6 +19,8 @@ Each project folder keeps its own robot, mounts, parts, wiring and firmware (`wo
 
 ## Edit and test a sketch
 
+On Windows, the IDE opens the board’s sketch folder in embedded VS Code. If you open **Workspace Trust**, choose **Return to sketch** in the app toolbar to go back to `Robot.ino`, then press **Ctrl+S** to save. You can edit the sketch in Restricted Mode. VS Code stores your trust choice in the app’s local editor profile.
+
 Put Arduino CLI on PATH. Install Visual Studio Code if you use Windows or Linux. Run `arduino-cli core install arduino:avr` once. Add an Uno, then choose **Controller wiring → Edit sketch in IDE** or open the **IDE** tab. Windows embeds the editor in the tab. On macOS, select a file in the microcontroller tree and edit it directly. Save with **⌘S** or **Save sketch**. Use **A−** and **A+** or **⌘−** and **⌘=** to change the editor text size. **Run in Simulation** also saves pending edits before compiling. On Linux, VS Code opens in its own window.
 
 Mount the HC-SR04 and configure the controller wiring, or open the SO-101 firmware demo. Save your sketch, then click **Run in Simulation**. In a project, this compiles and attaches the sketch and firmware and runs them in the **Simulation** tab. In the single shared workspace opened with `--scene` or `--controls`, a separate viewer runs a snapshot of the robot, mounts and wiring captured at build start.
