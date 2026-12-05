@@ -49,6 +49,8 @@ assembled from the catalogue's own part models. To re-render them:
 | `POST /api/parts` | Upload a part; it waits for review |
 | `GET /api/review` | Parts waiting for review |
 | `POST /api/parts/{id}/approve` | Approve a part so it appears in the catalogue |
+| `GET /api/parts/{id}/reviews` | Ratings and comments for a part |
+| `POST /api/parts/{id}/reviews` | Rate a part 1–5 and leave a comment |
 
 ## Part format
 
@@ -90,6 +92,7 @@ uploaded through the website; it only changes through reviewed GitHub pull reque
 ### Next steps (proposed)
 
 - [x] Catalogue website: browse, search, filter, part pages with vendors and prices
+- [x] Price ranges, pictures, ratings and comments
 - [ ] Replace dummy parts with real, checked ones
 - [ ] Check uploaded MuJoCo models actually load before approval
 - [ ] Logins, so only reviewers can approve

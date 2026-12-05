@@ -187,3 +187,28 @@ tr:first-child td { border-top: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Prices, ratings, reviews ---------- */
+.stars { font-size: 13px; color: var(--muted); }
+.star-glyphs { color: #d99a1e; letter-spacing: 1px; }
+.sort { padding: 11px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; }
+.detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin: 4px 0 8px; }
+.detail-meta .stars { font-size: 15px; }
+.range { font: 700 20px var(--head); }
+.gallery { display: flex; gap: 8px; margin-top: 10px; }
+.gallery-item { padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: 72px; cursor: pointer; background: var(--card); }
+.reviews-panel { margin-top: 20px; }
+.reviews-panel h2 .stars { font: 400 14px var(--body); margin-left: 8px; }
+.review { padding: 12px 0; border-top: 1px solid var(--line); }
+.review:first-child { border-top: 0; }
+.review-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.review p { margin: 6px 0 0; }
+.review-form { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+.review-form h3 { margin: 0; font: 700 17px var(--head); }
+.form-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.review-form input, .review-form select, .review-form textarea {
+  flex: 1 1 200px; min-width: 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--paper); color: var(--ink); font: inherit;
+}
+.review-form .btn { justify-self: start; }
+.form-msg { margin: 0; font-size: 14px; }
