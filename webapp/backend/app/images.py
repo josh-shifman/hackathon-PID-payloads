@@ -128,10 +128,59 @@ def save_image(data: bytes, name: str) -> str:
     return f"/media/{filename}"
 
 
+PRICE_PATTERNS = [
+    r'<meta[^>]+(?:property|name|itemprop)=["\'](?:product:price:amount|og:price:amount|price)["\'][^>]*content=["\']([\d.,]+)',
+    r'<meta[^>]+content=["\']([\d.,]+)["\'][^>]*(?:property|itemprop)=["\'](?:product:price:amount|og:price:amount|price)["\']',
+    r'"price"\s*:\s*"?(\d+(?:\.\d+)?)"?',
+]
+CURRENCY_PATTERNS = [
+    r'<meta[^>]+(?:property|itemprop)=["\'](?:product:price:currency|og:price:currency|priceCurrency)["\'][^>]*content=["\']([A-Z]{3})',
+    r'"priceCurrency"\s*:\s*"([A-Z]{3})"',
+]
+
+
+def find_price(page: str) -> tuple[float | None, str | None]:
+    """The product's listed price and currency, from the page's shop metadata, if any."""
+    price = currency = None
+    for pattern in PRICE_PATTERNS:
+        match = re.search(pattern, page, re.I)
+        if match:
+            try:
+                value = float(match.group(1).replace(",", ""))
+            except ValueError:
+                continue
+            if 0 < value < 100_000:
+                price = value
+                break
+    for pattern in CURRENCY_PATTERNS:
+        match = re.search(pattern, page, re.I)
+        if match:
+            currency = match.group(1).upper()
+            break
+    return (price, currency) if price is not None else (None, None)
+
+
+def shop_info(page_url: str, name: str) -> dict:
+    """Picture and price from a vendor's product page.
+    Returns {"image": /media URL or None, "image_error": str or None, "price": float or None, "currency": str or None}."""
+    body, final_url = fetch(page_url, MAX_PAGE_BYTES)
+    page = body.decode("utf-8", "replace")
+    price, currency = find_price(page)
+    info = {"image": None, "image_error": None, "price": price, "currency": currency}
+    try:
+        info["image"] = _download_picture(find_image_url(page, final_url), name)
+    except ImageFetchError as exc:
+        info["image_error"] = str(exc)
+    return info
+
+
 def image_from_vendor(page_url: str, name: str) -> str:
     """Download the product picture from a vendor page. Returns the saved /media URL."""
     body, final_url = fetch(page_url, MAX_PAGE_BYTES)
-    image_url = find_image_url(body.decode("utf-8", "replace"), final_url)
+    return _download_picture(find_image_url(body.decode("utf-8", "replace"), final_url), name)
+
+
+def _download_picture(image_url: str | None, name: str) -> str:
     if not image_url:
         raise ImageFetchError("No product picture found. Is this a product page (not a search page)?")
     # Some shops publish picture links without the file ending (e.g. ".../3886-06"); try with one.

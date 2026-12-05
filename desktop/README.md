@@ -1,6 +1,6 @@
 # PID Payloads robotics workspace
 
-Open **PID Component Library.exe** on Windows. From the checkout, double-click **Launch Component Library.cmd**. The desktop has **Simulation** and **Component library** tabs. On first launch the simulation opens a stock TurtleBot3 Burger with no library hardware attached.
+Open **PID Component Library.exe** on Windows. From the checkout, double-click **Launch Component Library.cmd**. The desktop has **Simulation**, **Component library** and **VS Code** tabs. On first launch the simulation opens a stock TurtleBot3 Burger with no library hardware attached.
 
 ## Build a robot assembly
 
@@ -11,6 +11,14 @@ Open **PID Component Library.exe** on Windows. From the checkout, double-click *
 5. For firmware, select **Arduino Uno R3** in the library. Choose **Use example firmware** or attach your sketch and its compiled Uno application HEX. In Arduino IDE choose **Arduino Uno → Sketch → Export Compiled Binary**. Attach the .ino first and then the HEX without the bootloader. Replacing a sketch clears the previous binary.
 6. Choose **Add to simulation** on the Uno. In **Controller wiring**, select a named actuator with a finite control range and set the trigger, echo and PWM pins. The example uses D7, D8 and D9. Choose **Save wiring → Run firmware**. The Uno is an emulated controller, so it needs wiring only. Its single PWM output maps from 0–100% across the actuator’s full control range. On the stock TurtleBot either wheel may be bound. Independent two-wheel firmware control needs a second output adapter.
 
+## Edit and test a sketch
+
+On Windows, install Visual Studio Code and make Arduino CLI available on PATH. Run `arduino-cli core install arduino:avr` once. Add the Uno to your assembly, then choose **Controller wiring → Edit sketch in VS Code**, or open the **VS Code** tab. The target board and processor appear above the embedded sketch.
+
+To test your sketch, mount the HC-SR04 and configure the controller wiring, or load the SO-101 firmware demo. Save with **Ctrl+S**, then click **Run in MuJoCo**. The viewer opens in its own window with a snapshot of the current robot, mounts and wiring.
+
+The editor keeps a working sketch for each board under `%LOCALAPPDATA%\PID Payloads\sketches`. The first time you open a board, it starts from the attached sketch or the bundled example. To include a tested change in a portable export, attach the updated sketch and its compiled firmware to the Uno in **Component library**.
+
 ## Shared parts catalogue
 
 Start the catalogue service from the checkout with the commands below. It creates or opens the catalogue SQLite database. Both the website and the desktop catalogue read from the same API.
@@ -20,7 +28,7 @@ cd webapp/backend
 uv run uvicorn app.main:app
 ```
 
-Open **Component library → Browse shared catalogue…** to search parts, filter by type, view specifications, pictures, prices and vendor links, read or post reviews, and download available model files. **Open in library** takes a supported part back to the desktop picker for placement or wiring. The Uno R3 and HC-SR04 have working runtime adapters. Entries marked **Example data** use illustrative specifications and prices.
+Open **Component library → Browse shared catalogue…** to search parts, filter by type, view specifications, pictures, prices and vendor links, read or post reviews, and download available model files. **Open in library** takes a supported part back to the desktop picker for placement or wiring. The Uno R3 and HC-SR04 have working runtime adapters; for those, **Use this model in my project** replaces the part's model in your project with the catalogue's version (checked like a manual import). **Save part bundle…** saves any part's model, behaviour and profile as one JSON file. Entries marked **Example data** use illustrative specifications and prices.
 
 The service defaults to `http://localhost:8000`. To use a teammate’s running service, set `PID_CATALOGUE_URL` before launching the desktop app. Offline robot editing and firmware simulation use the local workspace. To open just the catalogue window, run `python desktop/catalogue_window.py` from the checkout. See the [catalogue service guide](../webapp/README.md) for database setup and publishing.
 

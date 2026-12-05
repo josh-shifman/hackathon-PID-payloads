@@ -33,6 +33,7 @@ class Fake(BaseHTTPRequestHandler):
             "/api/parts/hc-sr04": PART,
             "/api/parts/hc-sr04/reviews": [],
             "/api/parts/hc-sr04/model": b"<mujoco/>",
+            "/api/parts/hc-sr04/bundle": {"format": "pid-part/1", "model_file": "rangefinder.xml", "model_content": "<mujoco/>"},
         }
         body = routes.get(self.path.split("?")[0])
         self._send(200, body) if body is not None else self._send(404, {"detail": "No part called 'x'"})
@@ -57,6 +58,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual([p["id"] for p in self.client.parts()], ["hc-sr04"])
         self.assertEqual(self.client.reviews("hc-sr04"), [])
         self.assertEqual(self.client.model_file(PART), b"<mujoco/>")
+        self.assertEqual(self.client.bundle("hc-sr04")["format"], "pid-part/1")
 
     def test_posts_review(self):
         self.client.add_review("hc-sr04", "Sam", 4, "Good")

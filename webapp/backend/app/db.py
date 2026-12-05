@@ -19,6 +19,9 @@ def init_db() -> None:
     add_missing_columns()
 
 
+OBJECT_JSON = {"specs", "behavior", "model_check", "params"}
+
+
 def add_missing_columns() -> None:
     """Keep older database files working when we add new fields to a table.
     (A stand-in for proper migrations while the format is still changing.)"""
@@ -29,7 +32,9 @@ def add_missing_columns() -> None:
             for column in table.columns:
                 if column.name not in existing:
                     kind = column.type.compile(engine.dialect)
-                    default = " DEFAULT '[]'" if kind == "JSON" else ""
+                    default = ""
+                    if kind == "JSON":  # object-shaped JSON fields start as {}, list-shaped as []
+                        default = " DEFAULT '{}'" if column.name in OBJECT_JSON else " DEFAULT '[]'"
                     conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {kind}{default}'))
 
 

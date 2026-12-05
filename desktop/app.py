@@ -3,6 +3,7 @@
 import argparse
 import os
 import sqlite3
+import tempfile
 import tkinter as tk
 import webbrowser
 from pathlib import Path
@@ -10,6 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 from xml.etree.ElementTree import ParseError
 
 from core import CATALOG, ROOT, Workspace
+from editor_pane import EditorPane, configure_display
 from illustration import draw
 from simulation import SimulationPanel
 from theme import (
@@ -105,6 +107,9 @@ class Library:
         self.search.trace_add("write", lambda *_: self.catalog())
         shell, self.detail = scroll_panel(self.library)
         shell.pack(fill="both", expand=True)
+        # Firmware editor: embedded VS Code for the selected board (Windows; see editor_pane.py).
+        self.editor = EditorPane(self.tabs, self)
+        self.tabs.add(self.editor, text="VS Code")
         bottom = frame(root, BG, padx=20, pady=5)
         bottom.pack(fill="x")
         label(bottom, "", 9, MUTED, textvariable=self.status).pack(anchor="w")
@@ -123,6 +128,8 @@ class Library:
     def tab_changed(self, _):
         if self.tabs.select() != str(self.simulation):
             self.simulation.close_native()
+        if self.tabs.select() == str(self.editor):
+            self.editor.after_idle(self.editor.activate)
 
     def catalog(self):
         self.clear(self.items)
@@ -168,7 +175,16 @@ class Library:
             catalogue.destroy()
             self.root.lift()
 
-        catalogue = CatalogueWindow(self.root, local_ids=PARTS, open_local=open_local)
+        def use_model(key, filename, data):
+            # The library validates the file exactly like a manual import.
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / filename
+                path.write_bytes(data)
+                self.store.attach(key, "model", path)
+            self.show_library(key)
+            self.status.set(f"{PARTS[key]['name']} now uses the catalogue model")
+
+        catalogue = CatalogueWindow(self.root, local_ids=PARTS, open_local=open_local, use_model=use_model)
 
     def included(self):
         if self.part["kind"] == "camera":
@@ -176,6 +192,7 @@ class Library:
         return self.store.picks().get(self.part["kind"]) == self.part_id
 
     def refresh(self):
+        self.editor.refresh()
         self.catalog()
         self.clear(self.detail)
         c = self.part
@@ -380,11 +397,13 @@ def main():
 
         launch(args.scene, args.native_host, args.signal, args.firmware)
         return
+    configure_display()
     root = tk.Tk()
     directory = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PID Payloads"
     store = Workspace(directory / "library.sqlite3")
     try:
         app = Library(root, store)
+        root.protocol("WM_DELETE_WINDOW", lambda: (app.editor.close(), root.destroy()))
 
         def open_workspace():
             app.simulation.startup(args.scene)

@@ -1,12 +1,16 @@
-"""Exercise a new assembly from the two-tab UI through a portable MuJoCo export."""
+"""Exercise the design workspace, firmware editor and portable MuJoCo export."""
 
 import importlib.util
 import shutil
+import subprocess
 import tempfile
+import threading
 import tkinter as tk
 import unittest
 import zipfile
+from contextlib import ExitStack
 from pathlib import Path
+from unittest.mock import patch
 
 from app import Library
 from bridge import RobotBridge, read_project
@@ -78,7 +82,7 @@ class RobotDesignTest(unittest.TestCase):
                 p.startup(None)
                 self.assertEqual(
                     [ui.tabs.tab(t, "text") for t in ui.tabs.tabs()],
-                    ["Simulation", "Component library"],
+                    ["Simulation", "Component library", "VS Code"],
                 )
                 base_sensors = p.model.nsensor
                 self.assertFalse(p.mounts)
@@ -136,3 +140,69 @@ class RobotDesignTest(unittest.TestCase):
             finally:
                 root.destroy()
                 store.db.close()
+
+    def test_editor_runs_sketch_on_the_robot_selected_at_build_start(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
+            folder = Path(tmp)
+            store = Workspace(folder / "workspace.sqlite")
+            cleanup.callback(store.db.close)
+            store.load_example("so101")
+            root = tk.Tk()
+            cleanup.callback(root.destroy)
+            ui = Library(root, store)
+            panel = ui.simulation
+            sensor = {"body": "base", "xyz": [0.09, 0, 0.10], "angles": [0, 0]}
+            self.assertTrue(
+                panel.import_robot(SAMPLE, restore={"sensor": sensor}), panel.info.get()
+            )
+            panel.edit_component("board")
+            edit = next(
+                b for b in panel.wiring.winfo_children()
+                if b.winfo_class() == "TButton" and b.cget("text") == "Edit sketch in VS Code"
+            )
+            with patch("editor_pane.code_executable", side_effect=ValueError("Test editor")):
+                edit.invoke()
+                root.update()
+            editor = ui.editor
+            self.assertEqual(ui.tabs.select(), str(editor))
+            editor.sketch = folder / "Robot.ino"
+            editor.sketch.write_bytes(b"void setup() {}\nvoid loop() {}\n")
+            firmware = store.asset("uno-r3", "firmware")[1]
+            resume_compile = threading.Event()
+            observed = {}
+
+            def run_tool(command, **options):
+                if command[0] == "arduino-cli":
+                    if not resume_compile.wait(timeout=10):
+                        raise RuntimeError("Timed out waiting for robot switch")
+                    build = Path(command[command.index("--output-dir") + 1])
+                    build.mkdir()
+                    (build / "Robot.ino.hex").write_bytes(firmware)
+                else:
+                    project = options["cwd"]
+                    manifest, assets = read_project(project)
+                    bridge = RobotBridge(project / "scene.xml", manifest, assets)
+                    observed.update(
+                        scene=manifest["scene"],
+                        source=assets["board", "source"],
+                        actuator=bridge.model.actuator(bridge.actuator).name,
+                    )
+                return subprocess.CompletedProcess(command, 0)
+
+            with (
+                patch("editor_pane.shutil.which", return_value="arduino-cli"),
+                patch("editor_pane.subprocess.run", side_effect=run_tool),
+            ):
+                editor.test()
+                self.assertTrue(editor.busy, editor.note.get())
+                self.assertEqual(ui.tabs.select(), str(editor))
+                panel.forget_document()
+                store.load_example("bench")
+                resume_compile.set()
+                event = editor.events.get(timeout=30)
+                self.assertEqual(event, ("status", "Simulation running"))
+                self.assertEqual(editor.events.get(timeout=30), ("done", "Simulation closed"))
+            self.assertEqual(
+                observed,
+                {"scene": SAMPLE.stem, "source": editor.sketch.read_bytes(), "actuator": "wheel_left"},
+            )
