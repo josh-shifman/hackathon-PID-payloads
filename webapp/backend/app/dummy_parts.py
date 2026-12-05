@@ -146,3 +146,15 @@ DUMMY_PARTS = [
         "provenance": DUMMY,
     },
 ]
+
+
+# Example reviews so ratings and comments show on the website. Not real people.
+DUMMY_REVIEWS = [
+    {"part_id": "tt-motor", "author": "Example user A", "rating": 4, "comment": "Matches the sim well at 6 V. Speed drops a lot at 3.7 V."},
+    {"part_id": "tt-motor", "author": "Example user B", "rating": 3, "comment": "Gearbox backlash isn't modelled yet."},
+    {"part_id": "hc-sr04", "author": "Example user A", "rating": 5, "comment": "Distance readings line up with my bench test within a centimetre."},
+    {"part_id": "hc-sr04", "author": "Example user C", "rating": 4, "comment": "Would love a noise profile for soft surfaces."},
+    {"part_id": "uno-r3", "author": "Example user B", "rating": 5, "comment": "Ran my sketch unchanged in the emulator."},
+    {"part_id": "tcrt5000", "author": "Example user C", "rating": 4, "comment": "Threshold needed tuning for black tape."},
+    {"part_id": "wheel-65mm", "author": "Example user A", "rating": 3, "comment": "Friction seems high on smooth floors."},
+]
