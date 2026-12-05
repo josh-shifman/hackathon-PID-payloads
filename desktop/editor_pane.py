@@ -1,4 +1,4 @@
-﻿"""Windows VS Code host and firmware test pane for the component library."""
+"""Windows VS Code host and firmware test pane for the component library."""
 
 import ctypes
 from ctypes import wintypes
@@ -12,8 +12,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 import zipfile
 
 from core import CATALOG, ROOT, Workspace
@@ -53,14 +54,32 @@ def embed_window(pid, host):
     if not matches:
         return None
     hwnd = wintypes.HWND(matches[0])
+    parent = wintypes.HWND(host.winfo_id())
+    # The Electron workbench must become a child before Windows recalculates
+    # its client area. Both windows use per-monitor DPI coordinates.
+    style = api.GetWindowLongW(hwnd, -16)
+    api.SetWindowLongW(hwnd, -16, (style & ~0x80CF0000) | 0x46000000)
     api.SetParent.restype = wintypes.HWND
     ctypes.set_last_error(0)
-    if not api.SetParent(hwnd, wintypes.HWND(host.winfo_id())) and ctypes.get_last_error():
+    if not api.SetParent(hwnd, parent) and ctypes.get_last_error():
         raise ctypes.WinError(ctypes.get_last_error())
-    style = api.GetWindowLongW(hwnd, -16)
-    api.SetWindowLongW(hwnd, -16, (style & ~0x80CF0000) | 0x40000000)
-    api.SetWindowPos(hwnd, None, 0, 0, host.winfo_width(), host.winfo_height(), 0x34)
+    api.SetMenu(hwnd, None)
+    fit_window(hwnd, host)
     return hwnd
+
+
+def fit_window(hwnd, host):
+    api = ctypes.windll.user32
+    rect = wintypes.RECT()
+    if api.GetClientRect(wintypes.HWND(host.winfo_id()), ctypes.byref(rect)):
+        api.SetWindowPos(hwnd, None, 0, 0, rect.right, rect.bottom, 0x34)
+
+
+def configure_display():
+    if os.name == "nt":
+        # Call before creating Tk's first HWND. Mixed DPI modes cause Electron
+        # to paint desktop-relative content into a pane-sized backing surface.
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 
 def simulate(database, sketch, board, fqbn, cli, events):
@@ -90,10 +109,11 @@ def simulate(database, sketch, board, fqbn, cli, events):
             runner = project / "MuJoCo Runner.exe"
             command = [str(runner)] if runner.exists() else [sys.executable, "run_sim.py"]
             events.put(("status", "Simulation running"))
-            subprocess.run(command + ["--project", "."], cwd=project, check=True)
+            subprocess.run(command + ["--project", "."], cwd=project, check=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         events.put(("done", "Simulation closed"))
     except Exception as err:
-        events.put(("done", str(err)))
+        events.put(("error", str(err)))
     finally:
         database.unlink(missing_ok=True)
 
@@ -102,21 +122,27 @@ class EditorPane(ttk.Frame):
     def __init__(self, parent, library):
         super().__init__(parent, padding=8)
         self.library = library
+        self.attempted = False
         self.board = self.process = self.hwnd = None
         self.busy = False
         self.events = queue.Queue()
-        self.target = ttk.Label(self, font=("Segoe UI", 15, "bold"))
-        self.target.pack(anchor="w")
-        controls = ttk.Frame(self)
-        controls.pack(fill="x", pady=6)
+        header = ttk.Frame(self)
+        header.pack(fill="x", padx=4, pady=(4, 6))
+        controls = ttk.Frame(header)
+        controls.pack(side="right", padx=(8, 0))
+        self.run = ttk.Button(controls, text="Run in MuJoCo", style="Primary.TButton", command=self.test)
+        self.run.pack(side="left")
         self.open = ttk.Button(controls, text="Open VS Code", command=self.launch)
-        self.open.pack(side="left")
-        self.run = ttk.Button(controls, text="Test saved sketch in MuJoCo", command=self.test)
-        self.run.pack(side="left", padx=8)
+        ttk.Label(header, text="Target microcontroller").pack(anchor="w")
+        self.target = ttk.Label(header, font=("Segoe UI", 15, "bold"))
+        self.target.pack(anchor="w")
+        self.details = ttk.Label(header)
+        self.details.pack(anchor="w")
         self.note = tk.StringVar()
-        ttk.Label(self, textvariable=self.note, wraplength=520).pack(anchor="w")
+        ttk.Label(self, textvariable=self.note).pack(side="bottom", anchor="w", padx=4, pady=(4, 0))
         self.host = tk.Frame(self, bg="#1e1e1e")
         self.host.pack(fill="both", expand=True)
+        self.host.bind("<Map>", lambda _: self.after_idle(self.activate))
         self.host.bind("<Configure>", self.resize)
         self.after(200, self.poll)
 
@@ -124,13 +150,23 @@ class EditorPane(ttk.Frame):
         board = self.library.store.picks().get("board")
         if self.board != board:
             self.close()
+            self.attempted = False
             self.board = board
             self.note.set("Open the editor and save your sketch before testing." if board else "")
-        self.target.configure(text=(CATALOG[board]["name"] + "  ·  " +
-                              CATALOG[board]["specs"]["Processor"]) if board else
-                              "Add a microcontroller to your assembly")
-        self.open.configure(state="normal" if board and not self.process else "disabled")
+        self.target.configure(text=CATALOG[board]["name"] if board else "No microcontroller selected")
+        self.details.configure(text=CATALOG[board]["specs"]["Processor"] if board else
+                               "Choose a board in the library and add it to your assembly.")
+        if self.process or not board:
+            self.open.pack_forget()
+        else:
+            self.open.pack(side="left", before=self.run, padx=(0, 8))
+        if board and self.winfo_ismapped() and not self.attempted:
+            self.after_idle(self.activate)
         self.run.configure(state="normal" if board and self.hwnd and not self.busy else "disabled")
+
+    def activate(self):
+        if self.board and self.winfo_ismapped() and not self.attempted:
+            self.launch()
 
     def close(self):
         if self.hwnd:
@@ -140,6 +176,9 @@ class EditorPane(ttk.Frame):
         self.process = self.hwnd = None
 
     def launch(self):
+        if self.process or not self.board:
+            return
+        self.attempted = True
         try:
             exe = code_executable()
             folder = Path(os.environ["LOCALAPPDATA"]) / "PID Payloads" / "sketches" / self.board
@@ -150,8 +189,29 @@ class EditorPane(ttk.Frame):
                 self.sketch.write_bytes(asset[1] if asset else
                                         (ROOT / "examples/RangeControl/RangeControl.ino").read_bytes())
             profile = tempfile.mkdtemp(prefix="pid-vscode-")
-            self.process = subprocess.Popen([str(exe), "--new-window", "--user-data-dir", profile,
-                                            str(self.sketch)])
+            user = Path(profile) / "User"
+            user.mkdir()
+            settings = {
+                "workbench.startupEditor": "none",
+                "workbench.tips.enabled": False,
+                "workbench.colorTheme": "Default Dark Modern",
+                "workbench.activityBar.location": "hidden",
+                "window.titleBarStyle": "native",
+                "window.menuBarVisibility": "hidden",
+                "editor.minimap.enabled": False,
+                "breadcrumbs.enabled": False,
+                "chat.disableAIFeatures": True,
+                "workbench.secondarySideBar.defaultVisibility": "hidden",
+                "extensions.ignoreRecommendations": True,
+                "window.commandCenter": False,
+                "files.associations": {"*.ino": "cpp"},
+            }
+            (user / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+            self.process = subprocess.Popen([
+                str(exe), "--new-window", "--skip-welcome", "--skip-release-notes",
+                "--disable-gpu", "--user-data-dir", profile, str(self.sketch),
+            ])
+            self.deadline = time.monotonic() + 45
             process = self.process
             def cleanup():
                 process.wait()
@@ -164,7 +224,7 @@ class EditorPane(ttk.Frame):
 
     def resize(self, event):
         if self.hwnd:
-            ctypes.windll.user32.MoveWindow(self.hwnd, 0, 0, event.width, event.height, True)
+            fit_window(self.hwnd, self.host)
 
     def poll(self):
         if self.process and self.process.poll() is not None:
@@ -173,6 +233,10 @@ class EditorPane(ttk.Frame):
         if self.process and not self.hwnd:
             try:
                 self.hwnd = embed_window(self.process.pid, self.host)
+                if not self.hwnd and time.monotonic() >= self.deadline:
+                    self.close()
+                    self.note.set("VS Code did not open in time. Choose Open VS Code to retry.")
+                    self.refresh()
                 if self.hwnd:
                     self.note.set("Save with Ctrl+S before testing.")
                     self.refresh()
@@ -182,10 +246,14 @@ class EditorPane(ttk.Frame):
                 self.refresh()
         while not self.events.empty():
             kind, message = self.events.get_nowait()
-            if kind == "done":
+            if kind in ("done", "error"):
                 self.busy = False
                 self.refresh()
-            self.note.set(message)
+            if kind == "error":
+                self.note.set("Test failed. Check the build or simulation output.")
+                messagebox.showerror("Firmware test failed", message, parent=self)
+            else:
+                self.note.set(message)
         self.after(200, self.poll)
 
     def test(self):

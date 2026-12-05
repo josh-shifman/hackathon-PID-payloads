@@ -9,7 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 from xml.etree.ElementTree import ParseError
 
 from core import CATALOG, ROOT, Workspace
-from editor_pane import EditorPane
+from editor_pane import EditorPane, configure_display
 from illustration import draw
 
 PAPER, INK, MUTED, GREEN = "#f4f5ee", "#132d2a", "#4d655c", "#166149"
@@ -42,8 +42,11 @@ class Library:
         self.query = tk.StringVar()
         self.status = tk.StringVar(value="Local workspace")
         root.title("PID Payloads  /  Component library")
-        root.geometry("1030x735")
-        root.minsize(780, 600)
+        scale = root.winfo_fpixels("1i") / 96
+        width = min(round(1030 * scale), root.winfo_screenwidth())
+        height = min(round(735 * scale), root.winfo_screenheight() - round(65 * scale))
+        root.geometry(f"{width}x{height}")
+        root.minsize(min(width, round(780 * scale)), min(height, round(600 * scale)))
         root.configure(bg=PAPER)
         style = ttk.Style()
         style.theme_use("clam")
@@ -55,7 +58,7 @@ class Library:
         style.configure("TNotebook", background=PAPER, borderwidth=0)
         style.configure("TNotebook.Tab", font=("Segoe UI", 10), padding=(12, 6))
         style.map("TNotebook.Tab", background=[("selected", "#d6e9d9")])
-        self.rail = tk.Frame(root, bg=RAIL, width=245, padx=16, pady=18)
+        self.rail = tk.Frame(root, bg=RAIL, width=round(245 * scale), padx=round(16 * scale), pady=round(18 * scale))
         self.rail.pack(side="left", fill="y")
         self.rail.pack_propagate(False)
         label(self.rail, "PID Payloads", 22, RAIL_TEXT, True).pack(anchor="w")
@@ -111,9 +114,17 @@ class Library:
             self.pages[title] = page
         self.editor = EditorPane(self.tabs, self)
         self.tabs.add(self.editor, text="VS Code")
+        self.tabs.bind("<<NotebookTabChanged>>", self.tab_changed)
         self.binding_fields = {}
         self.build_bindings()
         self.refresh()
+
+    def tab_changed(self, event):
+        if self.tabs.select() == str(self.editor):
+            self.heading.pack_forget()
+            self.editor.after_idle(self.editor.activate)
+        elif not self.heading.winfo_manager():
+            self.heading.pack(before=self.tabs, fill="x", pady=(0, 10))
 
     @property
     def part(self):
@@ -177,6 +188,8 @@ class Library:
         self.status.set(title + " ready to export")
 
     def inspect(self, key):
+        if self.tabs.select() == str(self.editor):
+            self.tabs.select(0)
         self.part_id = key
         self.refresh()
 
@@ -413,6 +426,7 @@ class Library:
 
 
 def main():
+    configure_display()
     root = tk.Tk()
     directory = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PID Payloads"
     workspace = Workspace(directory / "library.sqlite3")
