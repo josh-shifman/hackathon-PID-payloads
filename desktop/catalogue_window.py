@@ -301,17 +301,27 @@ class CataloguePanel(tk.Frame):
             text(head, part["description"], 10, INK, wraplength=430).pack(anchor="w")
         actions = tk.Frame(head, bg=PAPER)
         actions.pack(anchor="w", pady=10)
+        can_add = part["id"] in self.local_ids and self.use_model and part.get("model_url")
+        if can_add:
+            ttk.Button(
+                actions, text="Add to simulation", style="Primary.TButton",
+                command=lambda: self.use_in_project(part),
+            ).pack(side="left", padx=(0, 6))
         if part.get("model_url"):
-            ttk.Button(actions, text="Download MuJoCo model…", style="Primary.TButton",
+            ttk.Button(actions, text="Download MuJoCo model…",
                        command=lambda: self.download_model(part)).pack(side="left", padx=(0, 6))
         if part["id"] in self.local_ids and self.open_local:
             ttk.Button(actions, text="Open in library", command=lambda: self.open_local(part["id"])).pack(side="left", padx=(0, 6))
-        if part["id"] in self.local_ids and self.use_model and part.get("model_url"):
-            ttk.Button(actions, text="Use this model in my project", command=lambda: self.use_in_project(part)).pack(side="left", padx=(0, 6))
-        ttk.Button(actions, text="Save part bundle…", command=lambda: self.save_bundle(part)).pack(side="left", padx=(0, 6))
+        ttk.Button(actions, text="Export part bundle…", command=lambda: self.save_bundle(part)).pack(side="left", padx=(0, 6))
         if part.get("source"):
             ttk.Button(actions, text=(part.get("reference") or "Reference") + " ↗",
                        command=lambda: webbrowser.open(part["source"])).pack(side="left")
+
+        if self.use_model and part["id"] not in self.local_ids:
+            text(
+                page, "No desktop simulation adapter for this part. Download the model or export its bundle.",
+                9, MUTED, wraplength=560,
+            ).pack(anchor="w")
 
         self._section(page, "Where to buy", self._vendors, part)
         self._section(page, "Specifications", self._table, part["specs"])
@@ -402,15 +412,15 @@ class CataloguePanel(tk.Frame):
         ttk.Button(form, text="Post review", style="Primary.TButton", command=post).pack(anchor="w")
 
     def use_in_project(self, part):
-        """Replace this part's model in the local project with the catalogue's version."""
+        """Fetch the catalogue model and add its supported component to the simulation."""
         try:
             bundle = self.client.bundle(part["id"])
-            self.use_model(part["id"], bundle["model_file"], bundle["model_content"].encode())
+            filename, content = bundle.get("model_file"), bundle.get("model_content")
+            if not isinstance(filename, str) or not isinstance(content, str) or not content:
+                raise ValueError("This part does not have a downloadable simulation model.")
+            self.use_model(part["id"], filename, content.encode("utf-8"))
         except (CatalogueError, ValueError, OSError) as err:
-            messagebox.showerror("Couldn't use this model", str(err), parent=self)
-            return
-        messagebox.showinfo("Model updated", f"Your project now uses the catalogue's {part['name']} model "
-                            f"({bundle['model_file']}). Export again to simulate with it.", parent=self)
+            messagebox.showerror("Couldn't add this part", str(err), parent=self)
 
     def save_bundle(self, part):
         """Save model + behaviour + profile as one JSON file for a simulator or agent."""
