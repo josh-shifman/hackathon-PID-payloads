@@ -80,9 +80,9 @@ def add_project(bundle, manifest, fragment, target, *, include_runner=True, robo
             target_pos = "0 0 0.54"
         scene.set(
             "model",
-            "PID Payloads | SO-101"
+            "Actuate | SO-101"
             if target == "so101"
-            else "PID Payloads | Sensor bench",
+            else "Actuate | Sensor bench",
         )
         target_body = ET.SubElement(
             scene.find("worldbody"),

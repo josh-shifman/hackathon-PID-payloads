@@ -455,7 +455,7 @@ class CatalogueWindow(tk.Toplevel):
 
     def __init__(self, master, **options):
         super().__init__(master)
-        self.title("PID Payloads  /  Shared catalogue")
+        self.title("Actuate  /  Shared catalogue")
         self.geometry("1120x760")
         self.minsize(860, 560)
         self.configure(bg=PAPER)
