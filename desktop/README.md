@@ -19,9 +19,11 @@ Each project folder keeps its own robot, mounts, parts, wiring and firmware (`wo
 
 ## Edit and test a sketch
 
-On Windows, install Visual Studio Code and make Arduino CLI available on PATH. Run `arduino-cli core install arduino:avr` once. Load the SO-101 example and select the **VS Code** tab. On macOS and Linux, VS Code opens in its own window instead of inside the tab, and the sketch lives in the project's `sketches` folder. **Run in MuJoCo** compiles the saved sketch with Arduino CLI (`brew install arduino-cli` and `arduino-cli core install arduino:avr` on macOS), attaches it to the project and runs it in the **Simulation** tab on the current robot. The target board and processor appear above the embedded sketch. Edit the sketch, save with **Ctrl+S**, then click **Run in MuJoCo**. The viewer opens in its own window with the assembly and bindings captured when you started the test.
+Install Visual Studio Code and put Arduino CLI on PATH. Run `arduino-cli core install arduino:avr` once. Add an Uno, then choose **Controller wiring → Edit sketch in VS Code** or open the **VS Code** tab. Windows embeds the editor in the tab. On macOS and Linux, VS Code opens in its own window.
 
-The editor keeps a working sketch for each board under `%LOCALAPPDATA%\PID Payloads\sketches`. The first time you open a board, it starts from the attached sketch or the bundled example. To include a tested change in a portable export, attach the updated source and compiled firmware under **Models & firmware**.
+Mount the HC-SR04 and configure the controller wiring, or open the SO-101 firmware demo. Save your sketch, then click **Run in MuJoCo**. In a project, this compiles and attaches the sketch and firmware and runs them in the **Simulation** tab. In the single shared workspace opened with `--scene` or `--controls`, a separate viewer runs a snapshot of the robot, mounts and wiring captured at build start.
+
+Project sketches live under `sketches/<board>/` in the project folder. The single shared workspace keeps sketches under `PID Payloads/sketches` in the app data directory. To include an updated shared-workspace sketch in a portable export, attach the new source and compiled firmware in **Component library**.
 
 ## Shared parts catalogue
 

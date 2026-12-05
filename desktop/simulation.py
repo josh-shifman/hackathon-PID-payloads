@@ -155,6 +155,9 @@ class SimulationPanel(ttk.Frame):
                 side="right"
             )
         button(self.wiring, "Save wiring", self.save_wiring).pack(fill="x", pady=5)
+        button(
+            self.wiring, "Edit sketch in VS Code", lambda: app.tabs.select(app.editor)
+        ).pack(fill="x")
         self.mount_hint.configure(text="Choose a component to mount it on the robot.")
         self.actions = frame(q)
         self.actions.pack(fill="x", pady=(14, 0))
@@ -451,9 +454,10 @@ class SimulationPanel(ttk.Frame):
         self.mounts = old
         return False
 
-    def prepare_robot(self):
+    def prepare_robot(self, *, select_tab=True):
         if self.doc:
-            self.app.tabs.select(self)
+            if select_tab:
+                self.app.tabs.select(self)
             try:
                 sensor_xml = self.store.asset("hc-sr04", "model")[1]
                 site_name = self.app.binding_fields["site"].get().strip()
