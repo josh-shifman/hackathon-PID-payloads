@@ -30,7 +30,11 @@ const AGENT_PROMPT = `Set up PID Payloads so you can simulate my robot.
 3. For each part I choose, download its model from the part's model_url and
    attach it to my robot with mujoco.MjSpec.attach(...) at a mount site.
 4. Use each part's "behavior" values (noise, range, torque) instead of guessing.
-5. Show me the assembled robot before running anything.`;
+5. Show me the assembled robot before running anything.
+
+If you support MCP, connect to our catalogue tools instead (search_parts, get_part_bundle,
+list_profiles, inspect_part): run  uv run --directory webapp/backend python mcp_server.py
+from the PID Payloads repository.`;
 
 // Build an element safely: text always goes in as text, never as HTML.
 function h(tag, attrs = {}, ...children) {
@@ -57,11 +61,13 @@ function thumb(part, src = part.images[0]) {
 }
 
 function priceRange(part) {
-  if (part.price_min == null) return null;
-  const cur = part.currency ? ` ${part.currency}` : "";
-  return part.price_min === part.price_max
-    ? `$${part.price_min.toFixed(2)}${cur}`
-    : `$${part.price_min.toFixed(2)} – $${part.price_max.toFixed(2)}${cur}`;
+  const ranges = part.price_ranges || [];
+  if (!ranges.length) return null;
+  const one = (r) => {
+    const cur = r.currency ? ` ${r.currency}` : "";
+    return r.min === r.max ? `$${r.min.toFixed(2)}${cur}` : `$${r.min.toFixed(2)} – $${r.max.toFixed(2)}${cur}`;
+  };
+  return ranges.map(one).join("  ·  ");
 }
 
 function stars(rating, count) {
@@ -159,6 +165,9 @@ function homePage(scrollTo) {
               h("span", { style: "background:#3b6fb6" }, "{}")),
             "Onboard your agent")),
         h("a", { class: "learn", href: "#/#how" }, "Learn more ↓")),
+      h("div", { class: "container", style: "position:relative;z-index:1" },
+        h("p", { class: "showcase-cta" }, h("a", { href: "#/inspect/robot-car" }, "Inspect the robot car in 3D →"),
+          "   ", h("a", { href: "#/upload" }, "Upload a part →"))),
       showcase()),
 
     h("section", { class: "section alt", id: "catalogue" },
@@ -277,7 +286,8 @@ function vendors(part) {
     h("tr", {},
       h("td", {}, v.name),
       h("td", {}, typeof v.price === "number" ? money(v) : h("span", { class: "muted" }, "—"),
-        v === best && h("span", { class: "cheapest" }, "cheapest")),
+        v === best && h("span", { class: "cheapest" }, "cheapest"),
+        v.price_source === "shop" && h("span", { class: "live-price", title: "Read from the shop's product page" }, "shop price")),
       h("td", { style: "text-align:right" },
         h("a", { class: "btn btn-primary btn-small", href: v.url, target: "_blank", rel: "noopener noreferrer" }, "View")))));
 }
@@ -309,6 +319,9 @@ async function partPage(id) {
         h("div", { class: "ctas", style: "justify-content:flex-start;margin-top:20px" },
           part.model_url && h("a", { class: "btn btn-primary", href: part.model_url }, "Download MuJoCo model"),
           part.vendors.length > 0 && fetchPicturesButton(part),
+          part.model_url && !(part.model_file || "").endsWith(".json") && h("a", { class: "btn btn-ghost", href: `#/inspect/${part.id}` }, "Inspect in 3D"),
+          h("a", { class: "btn btn-ghost", href: `#/part/${part.id}/profile` }, part.kind === "sensor" ? "Tune sensor profile" : "Tune profile"),
+          part.step_url && h("a", { class: "btn btn-ghost", href: part.step_url }, "Download STEP"),
           part.source && h("a", { class: "btn btn-ghost", href: part.source, target: "_blank", rel: "noopener noreferrer" }, part.reference || "Reference")))),
     h("div", { class: "panels" },
       h("div", { class: "panel" }, h("h2", {}, "Where to buy"), vendors(part)),
@@ -316,6 +329,8 @@ async function partPage(id) {
       h("div", { class: "panel" }, h("h2", {}, "Simulation behaviour"), keyValues(part.behavior)),
       h("div", { class: "panel" }, h("h2", {}, "MuJoCo model"),
         part.model_url ? h("p", {}, `File: ${part.model_file}`) : h("p", { class: "muted" }, "No simulation model yet."),
+        part.model_url && checkBox(part.model_check),
+        h("p", {}, h("a", { href: `${API}/parts/${part.id}/bundle`, target: "_blank" }, "Part bundle for simulators (JSON)")),
         part.provenance && h("p", { class: "muted" }, part.provenance))),
     reviewsPanel(part),
     isDummy(part) && h("p", { class: "note" }, "This is example data. Specs are typical values and prices are made up.")));
@@ -400,6 +415,10 @@ async function refreshParts() {
 function route() {
   const hash = location.hash || "#/";
   let m;
+  if (hash === "#/upload") return uploadPage();
+  if (hash === "#/review") return reviewPage();
+  if ((m = hash.match(/^#\/inspect\/(.+)$/))) return inspectPage(decodeURIComponent(m[1]));
+  if ((m = hash.match(/^#\/part\/(.+)\/profile$/))) return profilePage(decodeURIComponent(m[1]));
   if ((m = hash.match(/^#\/part\/(.+)$/))) return partPage(decodeURIComponent(m[1]));
   if ((m = hash.match(/^#\/parts(?:\/([^/]+))?$/))) return cataloguePage(m[1] && decodeURIComponent(m[1]));
   if ((m = hash.match(/^#\/#(.+)$/))) return homePage(m[1]);

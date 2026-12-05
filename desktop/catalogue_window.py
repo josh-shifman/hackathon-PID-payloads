@@ -74,6 +74,10 @@ class CatalogueClient:
     def model_file(self, part):
         return self._request(part["model_url"])
 
+    def bundle(self, part_id):
+        """Model + behaviour + newest profile, in the website's pid-part/1 format."""
+        return json.loads(self._request(f"/api/parts/{urllib.parse.quote(part_id)}/bundle"))
+
 
 def price_range(part):
     if part.get("price_min") is None:
@@ -132,10 +136,10 @@ class CatalogueWindow(tk.Toplevel):
     """Browse the shared parts catalogue. `local_ids` are parts this app can simulate;
     `open_local(id)` shows one of them in the main library window."""
 
-    def __init__(self, master, local_ids=(), open_local=None, client=None):
+    def __init__(self, master, local_ids=(), open_local=None, client=None, use_model=None):
         super().__init__(master)
         self.client = client or CatalogueClient()
-        self.local_ids, self.open_local = set(local_ids), open_local
+        self.local_ids, self.open_local, self.use_model = set(local_ids), open_local, use_model
         self.all_parts, self.images, self.selected = [], {}, None
         self.title("PID Payloads  /  Online catalogue")
         self.geometry("1120x760")
@@ -295,6 +299,9 @@ class CatalogueWindow(tk.Toplevel):
                        command=lambda: self.download_model(part)).pack(side="left", padx=(0, 6))
         if part["id"] in self.local_ids and self.open_local:
             ttk.Button(actions, text="Open in library", command=lambda: self.open_local(part["id"])).pack(side="left", padx=(0, 6))
+        if part["id"] in self.local_ids and self.use_model and part.get("model_url"):
+            ttk.Button(actions, text="Use this model in my project", command=lambda: self.use_in_project(part)).pack(side="left", padx=(0, 6))
+        ttk.Button(actions, text="Save part bundle…", command=lambda: self.save_bundle(part)).pack(side="left", padx=(0, 6))
         if part.get("source"):
             ttk.Button(actions, text=(part.get("reference") or "Reference") + " ↗",
                        command=lambda: webbrowser.open(part["source"])).pack(side="left")
@@ -385,6 +392,31 @@ class CatalogueWindow(tk.Toplevel):
             self.show_part(part["id"])
 
         ttk.Button(form, text="Post review", style="Primary.TButton", command=post).pack(anchor="w")
+
+    def use_in_project(self, part):
+        """Replace this part's model in the local project with the catalogue's version."""
+        try:
+            bundle = self.client.bundle(part["id"])
+            self.use_model(part["id"], bundle["model_file"], bundle["model_content"].encode())
+        except (CatalogueError, ValueError, OSError) as err:
+            messagebox.showerror("Couldn't use this model", str(err), parent=self)
+            return
+        messagebox.showinfo("Model updated", f"Your project now uses the catalogue's {part['name']} model "
+                            f"({bundle['model_file']}). Export again to simulate with it.", parent=self)
+
+    def save_bundle(self, part):
+        """Save model + behaviour + profile as one JSON file for a simulator or agent."""
+        path = filedialog.asksaveasfilename(parent=self, initialfile=f"{part['id']}.part.json", defaultextension=".json")
+        if not path:
+            return
+        try:
+            bundle = self.client.bundle(part["id"])
+        except CatalogueError as err:
+            messagebox.showerror("Couldn't get the bundle", str(err), parent=self)
+            return
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(bundle, file, indent=2)
+        messagebox.showinfo("Saved", f"Saved {part['name']} bundle to\n{path}", parent=self)
 
     def download_model(self, part):
         path = filedialog.asksaveasfilename(parent=self, initialfile=part.get("model_file") or f"{part['id']}.xml")

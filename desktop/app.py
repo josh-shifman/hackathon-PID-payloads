@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import tempfile
 import tkinter as tk
 import webbrowser
 from pathlib import Path
@@ -185,7 +186,16 @@ class Library:
             self.inspect(key)
             self.root.lift()
 
-        CatalogueWindow(self.root, local_ids=CATALOG, open_local=show_in_library)
+        def use_model(key, filename, data):
+            # The library validates the file exactly like a manual import.
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / filename
+                path.write_bytes(data)
+                self.store.attach(key, "model", path)
+            self.inspect(key)
+            self.status.set(f"{CATALOG[key]['name']} now uses the catalogue model")
+
+        CatalogueWindow(self.root, local_ids=CATALOG, open_local=show_in_library, use_model=use_model)
 
     def refresh(self):
         self.catalog()
