@@ -1,5 +1,6 @@
 """Windows VS Code host and firmware test pane for the component library."""
 
+from contextlib import closing
 import ctypes
 from ctypes import wintypes
 import json
@@ -16,7 +17,9 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from core import CATALOG, ROOT
+import zipfile
+
+from core import CATALOG, ROOT, Workspace
 
 
 def code_executable():
@@ -100,12 +103,46 @@ def compile_sketch(sketch, fqbn, cli, events):
         events.put(("error", str(err)))
 
 
+def simulate(temp, robot, sketch, board, fqbn, cli, events):
+    try:
+        with temp as directory:
+            folder = Path(directory)
+            source = folder / "Robot" / "Robot.ino"
+            source.parent.mkdir()
+            source.write_bytes(sketch)
+            result = subprocess.run(
+                [cli, "compile", "--fqbn", fqbn, "--output-dir", str(folder / "build"),
+                 str(source.parent)], capture_output=True, text=True, errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if result.returncode:
+                raise ValueError((result.stderr or result.stdout).strip())
+            store = Workspace(folder / "workspace.sqlite3")
+            try:
+                store.attach(board, "source", source)
+                store.attach(board, "firmware", folder / "build/Robot.ino.hex")
+                bundle = folder / "robot.zip"
+                store.export(bundle, robot=robot)
+            finally:
+                store.db.close()
+            project = folder / "project"
+            with zipfile.ZipFile(bundle) as archive:
+                archive.extractall(project)
+            runner = project / "MuJoCo Runner.exe"
+            command = [str(runner)] if runner.exists() else [sys.executable, "run_sim.py"]
+            events.put(("status", "Simulation running"))
+            subprocess.run(command + ["--project", "."], cwd=project, check=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        events.put(("done", "Simulation closed"))
+    except Exception as err:
+        events.put(("error", str(err)))
+
+
 class EditorPane(ttk.Frame):
     def __init__(self, parent, library):
         super().__init__(parent, padding=8)
         self.library = library
         self.attempted = False
-        self.board = self.process = self.hwnd = None
+        self.board = self.process = self.hwnd = self.sketch = None
         self.busy = False
         self.events = queue.Queue()
         header = ttk.Frame(self)
@@ -141,6 +178,7 @@ class EditorPane(ttk.Frame):
             self.close()
             self.attempted = False
             self.board = board
+            self.sketch = None
             self.note.set("Open the editor and save your sketch before testing." if board else "")
         self.target.configure(text=CATALOG[board]["name"] if board else "No microcontroller selected")
         self.details.configure(text=CATALOG[board]["specs"]["Processor"] if board else
@@ -297,16 +335,33 @@ class EditorPane(ttk.Frame):
             self.note.set("Add the range sensor to your assembly before testing.")
             return
         try:
-            self.prepare_sketch()
-            sketch = self.sketch.read_bytes()
+            sketch = (self.sketch or self.prepare_sketch()).read_bytes()
             fqbn = json.loads(store.asset(self.board, "model")[1])["fqbn"]
         except (ValueError, OSError, KeyError, TypeError) as err:
             self.note.set(str(err))
             return
+        simulation = self.library.simulation
+        if not self.library.save_bindings() or not simulation.prepare_robot(select_tab=False):
+            self.note.set(simulation.info.get())
+            return
+        if self.library.project:
+            worker, args = compile_sketch, (sketch, fqbn, cli, self.events)
+        else:
+            temp = tempfile.TemporaryDirectory(prefix="pid-test-")
+            try:
+                folder = Path(temp.name)
+                robot = simulation.doc.snapshot(folder / "scene") if simulation.doc else None
+                with closing(sqlite3.connect(folder / "workspace.sqlite3")) as snapshot:
+                    store.db.backup(snapshot)
+            except (ValueError, OSError, sqlite3.Error, RuntimeError) as err:
+                temp.cleanup()
+                self.note.set(str(err))
+                return
+            worker, args = simulate, (temp, robot, sketch, self.board, fqbn, cli, self.events)
         self.busy = True
         self.refresh()
         self.note.set("Compiling saved sketch for " + fqbn)
-        threading.Thread(target=compile_sketch, daemon=True, args=(sketch, fqbn, cli, self.events)).start()
+        threading.Thread(target=worker, daemon=True, args=args).start()
 
     def run_compiled(self, sketch, firmware):
         """Back on the UI thread: attach the new build and run it on the robot in Simulation."""
