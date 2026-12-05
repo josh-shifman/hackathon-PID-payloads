@@ -1,6 +1,22 @@
 # PID Payloads robotics workspace
 
-Open **PID Component Library.exe** on Windows. From the checkout, double-click **Launch Component Library.cmd**. The desktop has **Simulation**, **Component library** and **VS Code** tabs. On first launch the simulation opens a stock TurtleBot3 Burger with no library hardware attached.
+From this checkout, double-click **Launch Component Library.cmd**. The desktop has **Simulation**, **Component library**, **VS Code** and **Alloy Run Review** tabs. On first launch the simulation opens a stock TurtleBot3 Burger with no library hardware attached.
+
+## Test the selected robot and get Alloy feedback
+
+1. Open a robot in **Simulation**. To exercise the entire firmware loop, choose **Open an example… → Sensor bench demo**. For a custom assembly, apply the rangefinder mount, add the range test target, attach the Uno's compiled HEX and save its wiring. The review runs the attached binary, including when a different sketch is open in VS Code.
+2. In **Alloy Run Review**, edit the thresholds and choose **Run selected robot**. The app selects checks from the assembled model and remembers the limits for that robot and sensor configuration. The example thresholds are editable project defaults. The run starts from the model's initial state and has its own simulation clock.
+3. Inspect **Measurements** and **Sample log**. Click a point on the chart to open the corresponding log page. Runs retain their original thresholds in the local workspace. Switching robots or changing a threshold for the next run preserves earlier measurements.
+4. In **Alloy feedback**, enter the MCP URL from your organisation's Alloy settings and choose **Connect Alloy**. Sign in in your browser. The app discovers the tools enabled for your organisation and keeps OAuth credentials in your OS credential store. **Sign out** clears those local credentials. The Australian endpoint is `https://aus.usealloy.ai/mcp`. [Alloy MCP setup](https://docs.usealloy.ai/docs/integrations/coding-agents)
+5. Select a recorded run and choose **Get feedback for selected run**. An advertised investigation tool receives the run ID, scorecard, target events and selected simulation samples. Responses are saved against the originating run. To investigate an uploaded recording, choose **Export run as MCAP…**, upload it in Alloy, and enter its mission ID. Organisations exposing only report or mission reads can retrieve an existing result by its ID. If Alloy returns a job ID and advertises a status tool, that tool can retrieve its result. [Alloy recording uploads](https://docs.usealloy.ai/docs/storage/getting-started)
+
+The source app uses the project virtual environment when available. On a fresh Windows checkout, install the optional MCP and MCAP dependencies there from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r desktop/requirements-alloy.txt
+```
+
+**What gets scored.** Every run counts physics warnings. Articulated models also measure peak body displacement from the initial pose. Sensors add finite-data coverage, scalar rangefinders add return coverage, and cameras add final-frame brightness contrast. A site-bound HC-SR04 with a movable test target adds error against the 47 cm, 10 cm, 47 cm sequence. A wired Uno with compiled firmware adds near response and steady-state PWM checks. Response time is measured from the near command to the first of three consecutive samples at or below the near-duty threshold, following an active far output. Steady-state means use the final 100 ms of each phase. A missing return or missing response fails its corresponding measurement.
 
 ## Build a robot assembly
 
