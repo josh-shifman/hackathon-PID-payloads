@@ -134,5 +134,15 @@ def image_from_vendor(page_url: str, name: str) -> str:
     image_url = find_image_url(body.decode("utf-8", "replace"), final_url)
     if not image_url:
         raise ImageFetchError("No product picture found. Is this a product page (not a search page)?")
-    data, _ = fetch(image_url, MAX_IMAGE_BYTES)
-    return save_image(data, name)
+    # Some shops publish picture links without the file ending (e.g. ".../3886-06"); try with one.
+    candidates = [image_url]
+    if not re.search(r"\.(jpe?g|png|webp|gif)(\?|$)", urlsplit(image_url).path + "?", re.I):
+        candidates += [image_url + ".jpg", image_url + ".png"]
+    last_error = None
+    for candidate in candidates:
+        try:
+            data, _ = fetch(candidate, MAX_IMAGE_BYTES)
+            return save_image(data, name)
+        except ImageFetchError as exc:
+            last_error = exc
+    raise ImageFetchError(f"Found the product page, but its picture wouldn't download ({last_error}).")

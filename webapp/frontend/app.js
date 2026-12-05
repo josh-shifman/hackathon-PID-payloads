@@ -17,8 +17,8 @@ const SHOWCASE = [
 
 const GROUPS = [
   { title: "Sensing", kinds: ["sensor"], img: "img/sensor.png", text: "Distance, line, motion. Sensors with their noise and range worked out." },
-  { title: "Control", kinds: ["board"], img: "img/board.png", text: "Microcontrollers that run your real firmware in simulation." },
-  { title: "Motion", kinds: ["motor", "wheel", "driver"], img: "img/motor.png", text: "Motors, wheels and drivers with real torque and friction." },
+  { title: "Control", kinds: ["board", "computer"], img: "img/board.png", text: "Microcontrollers that run your real firmware in simulation." },
+  { title: "Motion", kinds: ["motor", "actuator", "wheel", "driver"], img: "img/motor.png", text: "Motors, wheels and drivers with real torque and friction." },
   { title: "Build", kinds: ["material", "hardware"], img: "img/robot-car.png", text: "Materials and standard hardware for the rest of the robot." },
 ];
 
