@@ -15,6 +15,7 @@ from xml.etree import ElementTree as ET
 
 from bridge import RobotBridge, read_project
 from core import CATALOG, ROOT
+from mount_preview import add_mount_preview, pick_surface, snapped_pose
 from robot_document import SAMPLE, SAMPLE_KEY, RobotDocument
 from runtime.run_sim import UnoRuntime, move_target
 from theme import ACCENT, BG, LINE, MUTED, button, frame, label, scroll_panel, wrap_to_width
@@ -45,6 +46,8 @@ class SimulationPanel(ttk.Frame):
         self.native = self.native_timer = self.native_folder = None
         self.mounts = {}
         self.placing = None
+        self.has_point = self.follow_pointer = self.setting_pose = False
+        self.tip_at = self.preview_job = None
         self.resize_job = self.zoom_job = None
         self.range_id = None
         self.camera_id = -1
@@ -85,8 +88,17 @@ class SimulationPanel(ttk.Frame):
             height=1,
         )
         self.screen.pack(fill="both", expand=True)
+        self.tip = tk.Label(self.canvas_shell, bg="#10261c", fg="#c2ffcf",
+                            justify="left", padx=8, pady=5, highlightthickness=1,
+                            highlightbackground="#5aa774", font=("TkDefaultFont", 9))
         self.screen.bind("<ButtonPress-1>", self.start_drag)
-        self.screen.bind("<B1-Motion>", self.orbit)
+        self.screen.bind("<Motion>", self.hover_mount)
+        self.screen.bind("<B1-Motion>", self.drag_primary)
+        self.screen.bind("<ButtonRelease-1>", self.release_mount)
+        self.screen.bind("<Leave>", self.leave_surface)
+        self.screen.bind("<ButtonPress-3>", self.start_orbit)
+        self.screen.bind("<B3-Motion>", self.orbit)
+        self.screen.bind("<Escape>", lambda _: self.cancel_mount())
         self.screen.bind("<MouseWheel>", self.zoom)
         self.precise_scroll = bool(self.tk.call("info", "commands", "tk::PreciseScrollDeltas"))
         if self.precise_scroll:
@@ -155,7 +167,7 @@ class SimulationPanel(ttk.Frame):
             self.mount_frame, textvariable=self.body, state="readonly"
         )
         self.body_menu.pack(fill="x", pady=(3, 6))
-        button(self.mount_frame, "Pick point on robot", self.arm_pick).pack(fill="x")
+        button(self.mount_frame, "Place on robot", self.arm_pick).pack(fill="x")
         row = frame(self.mount_frame)
         row.pack(fill="x", pady=7)
         for i, name in enumerate(("X · m", "Y · m", "Z · m", "Yaw · °", "Pitch · °")):
@@ -166,7 +178,11 @@ class SimulationPanel(ttk.Frame):
                 row=y + 1, column=col, sticky="ew", padx=(0, 3), pady=(1, 5)
             )
             row.columnconfigure(col, weight=1)
-        button(self.mount_frame, "Apply mount", self.apply_mount, True).pack(fill="x")
+        self.apply_button = button(self.mount_frame, "Apply mount", self.apply_mount, True)
+        self.apply_button.pack(fill="x")
+        self.cancel_button = button(self.mount_frame, "Cancel placement", self.cancel_mount)
+        for variable in (self.body, *self.pose):
+            variable.trace_add("write", self.pose_changed)
         label(self.wiring, "Control output", color=MUTED).pack(anchor="w")
         self.control_menu = ttk.Combobox(
             self.wiring, textvariable=app.binding_fields["actuator"]
@@ -298,10 +314,8 @@ class SimulationPanel(ttk.Frame):
         if old:
             old.close()
         self.mounts = new.mounts.copy()
-        self.placing = None
-        self.screen.configure(cursor="")
         self.body_menu["values"] = new.bodies
-        self.body.set("base" if "base" in new.bodies else next(iter(new.bodies), ""))
+        self.set_fields("base" if "base" in new.bodies else next(iter(new.bodies), ""), [])
         self.control_menu["values"] = self.actuator["values"]
         if (
             self.model.nu
@@ -323,6 +337,7 @@ class SimulationPanel(ttk.Frame):
 
     def forget_document(self):
         self.close_native()
+        self.end_placement()
         if self.doc:
             self.doc.close()
         self.doc = None
@@ -331,9 +346,8 @@ class SimulationPanel(ttk.Frame):
 
     def edit_component(self, kind, pick=True):
         self.close_native()
+        self.end_placement()
         self.editor_kind = kind
-        self.placing = None
-        self.screen.configure(cursor="")
         self.mode.set(
             {
                 "board": "Controller wiring",
@@ -360,12 +374,8 @@ class SimulationPanel(ttk.Frame):
             )
             return
         pose = self.mounts.get(kind)
-        if pose:
-            self.body.set(pose["body"])
-        for v, n in zip(
-            self.pose, [*pose["xyz"], *pose["angles"]] if pose else [0, 0, 0, 0, 0]
-        ):
-            v.set(str(n))
+        self.set_fields(pose["body"] if pose else self.body.get(),
+                        [*pose["xyz"], *pose["angles"]] if pose else [0] * 5)
         if pick:
             self.arm_pick()
 
@@ -374,42 +384,113 @@ class SimulationPanel(ttk.Frame):
             self.info.set("Import a robot first.")
             return
         self.placing = self.editor_kind
+        self.has_point = self.has_point or self.placing in self.mounts
+        self.follow_pointer = True
+        self.tip_at = None
+        self.cancel_button.pack(fill="x", pady=(3, 0))
         self.screen.configure(cursor="crosshair")
+        self.queue_preview()
         self.info.set(
-            "Click the robot surface, adjust the direction, then choose Apply mount."
+            "Drag to snap to a robot surface. The arrow points out from the face. Release, then choose Apply mount."
         )
 
-    def pick(self, event):
-        import numpy as np
+    def set_fields(self, body, values):
+        self.setting_pose = True
+        try:
+            self.body.set(body)
+            for var, value in zip(self.pose, values):
+                var.set(str(value))
+        finally:
+            self.setting_pose = False
 
+    def pose_changed(self, *_):
+        if self.setting_pose or not self.doc or not self.mount_frame.winfo_manager():
+            return
+        self.placing = self.editor_kind
+        self.has_point = True
+        self.follow_pointer = False
+        self.tip_at = None
+        self.cancel_button.pack(fill="x", pady=(3, 0))
+        self.queue_preview()
+
+    def end_placement(self):
+        active = self.placing
+        self.placing = self.tip_at = self.drag = None
+        self.follow_pointer = self.has_point = False
+        self.screen.configure(cursor="")
+        self.tip.place_forget()
+        self.cancel_button.pack_forget()
+        self.apply_button.state(["!disabled"])
+        if active:
+            self.queue_preview()
+
+    def cancel_mount(self):
+        if self.placing:
+            self.edit_component(self.editor_kind, pick=False)
+            self.info.set("Placement cancelled.")
+
+    def queue_preview(self):
+        if self.preview_job is None:
+            self.preview_job = self.after(16, self.refresh_preview)
+
+    def refresh_preview(self):
+        self.preview_job = None
+        if self.renderer and not self.native and self.winfo_ismapped():
+            self.draw()
+
+    def preview_values(self):
+        if not self.has_point or self.body.get() not in self.doc.bodies:
+            return None
+        try:
+            values = [float(v.get()) for v in self.pose]
+        except ValueError:
+            return None
+        return values if all(map(math.isfinite, values)) else None
+
+    def hover_mount(self, event):
+        if self.placing and self.follow_pointer:
+            self.pick(event)
+
+    def leave_surface(self, _):
+        if self.placing and self.follow_pointer and self.has_point:
+            self.has_point = False
+            self.queue_preview()
+
+    def drag_primary(self, event):
+        if self.placing:
+            self.pick(event)
+        else:
+            self.orbit(event)
+
+    def release_mount(self, event):
+        if self.placing:
+            self.pick(event)
+            if self.has_point:
+                self.follow_pointer = False
+                self.info.set("Snapped to the body. Choose Apply mount to attach, or drag to another face.")
+        self.drag = None
+
+    def pick(self, event):
         w, h = self.image.width(), self.image.height()
         x = (event.x - (self.screen.winfo_width() - w) / 2) / w
         y = 1 - (event.y - (self.screen.winfo_height() - h) / 2) / h
-        if not (0 <= x <= 1 and 0 <= y <= 1):
+        hit = None
+        if 0 <= x <= 1 and 0 <= y <= 1:
+            hit = pick_surface(
+                self.mj, self.model, self.data, self.renderer.scene,
+                self.display_options, x, y, w / h, self.ignored_pick_geoms,
+            )
+        if hit is None or hit[0] == 0 or self.model.body(hit[0]).name not in self.doc.bodies:
+            self.has_point = False
+            self.queue_preview()
             return
-        point = np.zeros(3)
-        indexes = [np.zeros(1, dtype=np.int32) for _ in range(3)]
-        body = self.mj.mjv_select(
-            self.model,
-            self.data,
-            self.display_options,
-            w / h,
-            x,
-            y,
-            self.renderer.scene,
-            point,
-            *indexes,
-        )
-        if body <= 0 or self.model.body(body).name not in self.doc.bodies:
-            self.info.set("Click a robot body, or choose its name in Parent body.")
-            return
-        local = self.data.xmat[body].reshape(3, 3).T @ (point - self.data.xpos[body])
-        self.body.set(self.model.body(body).name)
-        for var, value in zip(self.pose, local):
-            var.set(f"{value:.5f}")
-        self.placing = None
-        self.screen.configure(cursor="")
-        self.info.set("Point selected. Set yaw and pitch, then choose Apply mount.")
+        body, point, normal = hit
+        pose = snapped_pose(self.placing, point, normal, self.data.xpos[body],
+                            self.data.xmat[body].reshape(3, 3))
+        self.set_fields(self.model.body(body).name, [f"{value:.7f}" for value in pose])
+        self.has_point = True
+        self.tip_at = (event.x, event.y)
+        self.queue_preview()
 
     def apply_document(self):
         if not self.doc:
@@ -435,6 +516,9 @@ class SimulationPanel(ttk.Frame):
             self.info.set("Import a robot first.")
             return
         kind = self.editor_kind
+        if self.placing and self.preview_values() is None:
+            self.info.set("Pick a point on the robot or enter finite mount coordinates and angles.")
+            return
         if kind == "sensor" and self.store.picks().get("sensor") != "hc-sr04":
             self.app.show_library("hc-sr04")
             self.app.status.set("Choose Add to simulation to place this sensor.")
@@ -452,8 +536,6 @@ class SimulationPanel(ttk.Frame):
         if not self.apply_document():
             self.mounts = old
             return
-        self.placing = None
-        self.screen.configure(cursor="")
         self.info.set(
             f"Mounted on {self.body.get()}. "
             + (
@@ -465,6 +547,8 @@ class SimulationPanel(ttk.Frame):
         self.app.refresh()
 
     def remove_mount(self, kind):
+        if self.placing == kind:
+            self.cancel_mount()
         if kind not in self.mounts:
             return True
         old = self.mounts
@@ -605,6 +689,8 @@ class SimulationPanel(ttk.Frame):
             return
         if self.model is None:
             return
+        if self.placing:
+            self.cancel_mount()
         scene = self.scene or (self.active_project / "scene.xml")
         self.native_folder = tempfile.TemporaryDirectory(prefix="pid-controls-")
         signal = Path(self.native_folder.name) / "window"
@@ -769,6 +855,7 @@ class SimulationPanel(ttk.Frame):
             return False
 
         self.stop_clock()
+        self.end_placement()
         if self.renderer:
             self.renderer.close()
         self.resources.close()
@@ -778,6 +865,12 @@ class SimulationPanel(ttk.Frame):
         self.renderer, self.camera, self.scene = renderer, camera, path
         self.active_project = folder if firmware else None
         self.display_options = options
+        self.ignored_pick_geoms = []
+        if self.doc and "sensor" in self.doc.mounts:
+            for name in self.doc.transducer_names:
+                geom_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, name)
+                if geom_id >= 0:
+                    self.ignored_pick_geoms.append(geom_id)
         self.camera_id = -1
         self.image = image
         self.screen.configure(image=image, text="")
@@ -838,8 +931,37 @@ class SimulationPanel(ttk.Frame):
             camera=self.camera if self.camera_id < 0 else self.camera_id,
             scene_option=self.display_options,
         )
+        if self.placing and self.doc:
+            values = self.preview_values()
+            self.apply_button.state(["!disabled" if values is not None else "disabled"])
+            if values is None:
+                self.tip.place_forget()
+            else:
+                body = self.model.body(self.body.get()).id
+                rotation = self.data.xmat[body].reshape(3, 3)
+                origin = self.data.xpos[body] + rotation @ values[:3]
+                add_mount_preview(self.mj, self.renderer.scene, self.placing, origin,
+                                  rotation, values[3:])
+                self.show_mount_tip(values)
         self.image = self.photo(self.renderer.render())
         self.screen.configure(image=self.image)
+
+    def show_mount_tip(self, values):
+        x, y, z, yaw, pitch = values
+        kind = "HC-SR04" if self.placing == "sensor" else "Inspection camera"
+        self.tip.configure(text=(
+            f"{kind}  ·  {self.body.get()} (local)\n"
+            f"X {x * 1000:.1f}   Y {y * 1000:.1f}   Z {z * 1000:.1f} mm\n"
+            f"Yaw {yaw:.1f}°   Pitch {pitch:.1f}°"
+        ), wraplength=max(80, self.screen.winfo_width() - 30))
+        width, height = self.tip.winfo_reqwidth(), self.tip.winfo_reqheight()
+        px, py = 10, 10
+        if self.tip_at:
+            mx, my = self.tip_at
+            px = mx + 14 if mx + 14 + width <= self.screen.winfo_width() else mx - width - 14
+            py = my + 14 if my + 14 + height <= self.screen.winfo_height() else my - height - 14
+        self.tip.place(x=max(0, px), y=max(0, py))
+        self.tip.lift()
 
     def tick(self):
         self.timer = None
@@ -943,9 +1065,15 @@ class SimulationPanel(ttk.Frame):
 
     def start_drag(self, event):
         if self.placing:
+            self.screen.focus_set()
+            self.follow_pointer = True
             self.pick(event)
             self.drag = None
             return
+        self.start_orbit(event)
+
+    def start_orbit(self, event):
+        self.tip_at = None
         self.drag = (event.x, event.y)
 
     def orbit(self, event):
@@ -996,6 +1124,8 @@ class SimulationPanel(ttk.Frame):
                 self.after_cancel(self.resize_job)
             if self.zoom_job is not None:
                 self.after_cancel(self.zoom_job)
+            if self.preview_job is not None:
+                self.after_cancel(self.preview_job)
             if self.renderer:
                 self.renderer.close()
             self.resources.close()
