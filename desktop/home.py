@@ -85,7 +85,7 @@ class NewProjectDialog(tk.Toplevel):
 class HomeScreen(tk.Frame):
     """`open_project(project, example=None)` opens a project; example is "so101", "bench" or "turtlebot"."""
 
-    def __init__(self, master, open_project, open_catalogue=None):
+    def __init__(self, master, open_project):
         super().__init__(master, bg=BG)
         self.open_project = open_project
 
@@ -102,9 +102,6 @@ class HomeScreen(tk.Frame):
         label(side, "Start from an example", 10, MUTED).pack(anchor="w", pady=(26, 6))
         for title, key, text in EXAMPLES:
             self.link(side, title, text, lambda key=key, title=title: self.from_example(key, title))
-        if open_catalogue:
-            frame(side, LINE, height=1).pack(fill="x", pady=18)
-            button(side, "Browse shared catalogue…", open_catalogue).pack(fill="x")
 
         main = frame(self, BG, padx=34, pady=26)
         main.pack(side="left", fill="both", expand=True)

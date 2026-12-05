@@ -68,6 +68,40 @@ class RobotDesignTest(unittest.TestCase):
                 mujoco.MjModel.from_xml_path(str(folder / "out" / "scene.xml")).nmesh, 1
             )
 
+    def test_imported_mesh_zoom_uses_precise_scroll_deltas(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
+            folder = Path(tmp)
+            mesh = folder / "small.obj"
+            mesh.write_text(
+                "v 0 0 0\nv .002 0 0\nv 0 .002 0\nv 0 0 .002\n"
+                "f 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n",
+                encoding="ascii",
+            )
+            store = Workspace(folder / "workspace.sqlite")
+            cleanup.callback(store.db.close)
+            root = tk.Tk()
+            cleanup.callback(root.destroy)
+            panel = Library(root, store).simulation
+            root.update()
+            self.assertTrue(panel.import_robot(mesh), panel.info.get())
+            start = panel.camera.distance
+            panel.screen.event_generate("<MouseWheel>", delta=120)
+            self.assertLess(panel.camera.distance, start)
+            self.assertLess(panel.camera.distance, 0.02)
+            pending = panel.zoom_job
+            if panel.precise_scroll:
+                with_horizontal = (40 << 16) | 2
+                panel.screen.event_generate("<TouchpadScroll>", delta=with_horizontal)
+                closer = panel.camera.distance
+                self.assertLess(closer, start * 0.886)
+                panel.screen.event_generate("<TouchpadScroll>", delta=0xffff & -2)
+                self.assertGreater(panel.camera.distance, closer)
+                distance = panel.camera.distance
+                panel.screen.event_generate("<TouchpadScroll>", delta=40 << 16)
+                self.assertEqual(panel.camera.distance, distance)
+            self.assertIsNotNone(pending)
+            self.assertEqual(panel.zoom_job, pending)
+
     @unittest.skipUnless(shutil.which("node"), "requires Node.js")
     def test_mount_run_export_and_restore(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -82,7 +116,7 @@ class RobotDesignTest(unittest.TestCase):
                 p.startup(None)
                 self.assertEqual(
                     [ui.tabs.tab(t, "text") for t in ui.tabs.tabs()],
-                    ["Simulation", "Component library", "VS Code"],
+                    ["Simulation", "Component library", "IDE"],
                 )
                 base_sensors = p.model.nsensor
                 self.assertFalse(p.mounts)
@@ -158,18 +192,24 @@ class RobotDesignTest(unittest.TestCase):
             panel.edit_component("board")
             edit = next(
                 b for b in panel.wiring.winfo_children()
-                if b.winfo_class() == "TButton" and b.cget("text") == "Edit sketch in VS Code"
+                if b.winfo_class() == "TButton" and b.cget("text") == "Edit sketch in IDE"
             )
             with (
                 patch("editor_pane.code_executable", side_effect=ValueError("Test editor")),
-                patch.object(ui.editor, "open_external"),
+                patch.object(ui.editor, "open_external") as open_external,
             ):
                 edit.invoke()
                 root.update()
             editor = ui.editor
             self.assertEqual(ui.tabs.select(), str(editor))
-            editor.sketch = folder / "Robot.ino"
-            editor.sketch.write_bytes(b"void setup() {}\nvoid loop() {}\n")
+            source = "void setup() {}\nvoid loop() {}\n"
+            if editor.buffer is not None:
+                open_external.assert_not_called()
+                self.assertEqual(editor.buffer.cget("state"), "normal")
+                editor.buffer.replace("1.0", "end-1c", source)
+            else:
+                editor.sketch = folder / "Robot.ino"
+                editor.sketch.write_bytes(source.encode("utf-8"))
             firmware = store.asset("uno-r3", "firmware")[1]
             resume_compile = threading.Event()
             observed = {}
@@ -207,5 +247,5 @@ class RobotDesignTest(unittest.TestCase):
                 self.assertEqual(editor.events.get(timeout=30), ("done", "Simulation closed"))
             self.assertEqual(
                 observed,
-                {"scene": SAMPLE.stem, "source": editor.sketch.read_bytes(), "actuator": "wheel_left"},
+                {"scene": SAMPLE.stem, "source": source.encode("utf-8"), "actuator": "wheel_left"},
             )
