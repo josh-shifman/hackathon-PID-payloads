@@ -1,18 +1,19 @@
-# Parts catalogue (web backend)
+# Parts catalogue (website + backend)
 
-> **Status: early draft.** The plan below is tentative and will change as the team decides.
+> **Status: hackathon prototype.** Parts marked "Example data" have placeholder numbers.
 
 ## What this is
 
 The website side of PID Payloads: a Thingiverse-style catalogue of robot parts
 (boards, sensors, motors, ...) that are ready to use in MuJoCo.
 
-- **People** browse parts, see specs and where to buy them, and upload new parts.
-- **Programs** (the desktop app in `desktop/`, or an AI agent) fetch the same parts
-  through this API, for example `GET /api/parts/hc-sr04`.
+- **People** browse parts, see specs, prices and where to buy them, upload new parts,
+  review uploads, tune sensor profiles with sliders, and inspect parts in 3D.
+- **Programs** (the desktop app in `desktop/`, an AI agent via MCP) use the same parts
+  through this API, for example `GET /api/parts/hc-sr04/bundle`.
 
-MuJoCo itself has no API; it is a library that runs on the user's computer. This
-backend is the API, and it serves the files that get loaded into MuJoCo.
+MuJoCo itself has no API; it's a library on the user's computer. This backend is the
+API, and it serves the files that get loaded into MuJoCo.
 
 ## Run it
 
@@ -23,101 +24,94 @@ uv sync
 uv run uvicorn app.main:app --reload
 ```
 
-Open <http://localhost:8000> for the catalogue website, or <http://localhost:8000/docs>
-to try every API endpoint in the browser.
-Run the tests with `uv run pytest -q`.
+Open <http://localhost:8000> for the website, or <http://localhost:8000/docs> for every
+API endpoint. Tests: `uv run pytest -q`.
 
-On first start the database (`backend/data/catalogue.db`, not committed) is filled
-from `desktop/catalog.json` plus **dummy parts** (`backend/app/dummy_parts.py`, made-up
-prices, labelled "Example data" on the site). Delete the file to reset it.
+On first start the database (`backend/data/catalogue.db`, not committed) is filled from
+`desktop/catalog.json` plus dummy parts (`backend/app/dummy_parts.py`). Delete it to reset.
+The server then fetches shop pictures and real prices in the background (turn off with
+`CATALOGUE_FETCH_PICTURES=0`).
 
-The website is plain HTML/CSS/JS in `frontend/` (no build step); the backend serves it.
-Pages: home (`#/`), catalogue (`#/parts`), part page (`#/part/<id>`).
+## What you can do on the website
 
-The preview images in `frontend/img/` are rendered with MuJoCo. The robot car is
-assembled from the catalogue's own part models. To re-render them:
-`uv run python ../scripts/render_previews.py` (from `webapp/backend`).
+| Page | What it does |
+| --- | --- |
+| Home `#/` | Intro, rotating MuJoCo renders, catalogue sections, agent setup prompt, About |
+| Catalogue `#/parts` | Search, filter, sort by price or rating; pictures, price ranges, stars |
+| Part `#/part/<id>` | Vendors (cheapest first, real shop prices marked), specs, behaviour, MuJoCo check, model/STEP/bundle downloads, ratings and comments |
+| Upload `#/upload` | Add a part with a photo, MuJoCo model and STEP file. **Fill with example part** loads a complete example (Sharp GP2Y0A21 IR sensor) |
+| Review `#/review` | Approve or reject uploads. Each shows its MuJoCo check; a failing model can't be approved |
+| Profile `#/part/<id>/profile` | Sliders for range, noise, bias, delay, update rate and dropouts, with a live ideal-vs-realistic chart. Save named profiles |
+| Inspect `#/inspect/<id>` or `#/inspect/robot-car` | 3D view computed by MuJoCo: step through sensors (beam cone, where the reading comes from, live reading), joint axes, sliders that move joints/actuators |
 
-## API (v0)
+The robot car in the inspector is assembled from catalogue parts (TT motors, wheels, IR
+sensors, HC-SR04, Uno) with `mujoco.MjSpec.attach`, the same way users and agents will.
+
+## The MuJoCo check
+
+Every uploaded model is checked (`app/modelcheck.py`):
+
+- **Full MJCF model:** must compile, and must mount on a moving test robot (so no floors
+  or world-only objects inside a part).
+- **Sensor fragment** (like the desktop app's HC-SR04, a `<sensor>` that names a site):
+  compiled on a test robot that provides those sites.
+- **Board profile** (`.json`, like the Uno): must be a valid JSON object.
+
+Approval is refused if the check fails.
+
+## Reviewer key
+
+Set `CATALOGUE_REVIEWER_KEY=something` before starting the server to require that key
+for approving, rejecting and changing published parts. The review page asks for it.
+Without it anyone can review, which is fine on your own laptop. (A lightweight stand-in
+for logins.)
+
+## Agents (MCP)
+
+`backend/mcp_server.py` gives an AI agent five tools: `search_parts`, `get_part`,
+`get_part_bundle`, `list_profiles`, `inspect_part`. The repository's `.mcp.json`
+registers it for Claude Code automatically; it needs the catalogue server running.
+
+## API
 
 | Endpoint | What it does |
 | --- | --- |
-| `GET /api/health` | Server status and MuJoCo version |
-| `GET /api/parts?kind=&q=` | Approved parts; filter by kind or search |
-| `GET /api/parts/{id}` | One part: specs, behaviour, vendors |
-| `GET /api/parts/{id}/model` | Download the part's simulation model file |
-| `POST /api/parts` | Upload a part; it waits for review |
+| `GET /api/health` | Status, MuJoCo version, whether a reviewer key is required |
+| `GET /api/parts?kind=&q=` | Approved parts |
+| `GET /api/parts/{id}` | One part |
+| `POST /api/parts` | Upload a part (JSON); it waits for review |
+| `POST /api/parts/{id}/files` | Attach `picture`, `model` and/or `step` files (multipart) |
+| `GET /api/parts/{id}/model` · `/step` | Download the MuJoCo model · CAD file |
+| `GET /api/parts/{id}/check` | Run the MuJoCo check again |
+| `GET /api/parts/{id}/bundle` | Model + behaviour + profile in one file (`pid-part/1`), for simulators |
 | `GET /api/review` | Parts waiting for review |
-| `POST /api/parts/{id}/approve` | Approve a part so it appears in the catalogue |
-| `GET /api/parts/{id}/reviews` | Ratings and comments for a part |
-| `POST /api/parts/{id}/reviews` | Rate a part 1–5 and leave a comment |
-| `POST /api/parts/{id}/images/from-vendors` | Download product photos from the vendor links |
-| `GET /api/parts/{id}/image?w=` | A part's picture as a PNG (for the desktop app) |
+| `POST /api/parts/{id}/approve` · `DELETE /api/parts/{id}` | Approve · reject (reviewer) |
+| `GET`/`POST /api/parts/{id}/reviews` | Ratings and comments |
+| `GET`/`POST /api/parts/{id}/profiles` | Sensor profiles (default + saved) |
+| `GET /api/parts/{id}/inspect?qpos=` | Part on a test robot, computed by MuJoCo |
+| `GET /api/assemblies/robot-car/inspect?qpos=` | The robot car built from catalogue parts |
+| `POST /api/parts/{id}/images/from-vendors` | Fetch shop pictures and real prices |
+| `GET /api/parts/{id}/image?w=` | A picture as PNG (for the desktop app) |
 
-## Pictures from shop links
+## Shop pictures and prices
 
-On a part page, **Get pictures from shop links** downloads the product photo from each vendor
-link (`POST /api/parts/{id}/images/from-vendors`). It reads the page's standard `og:image` tag
-(Amazon: its main product image). It works for **product pages**, not store search pages, and
-some shops (Amazon especially) sometimes block it. Pictures are saved under
-`backend/data/media/` (not committed). On startup the server also fetches missing shop
-pictures in the background, so a fresh checkout fills them in by itself within a minute
-(turn off with `CATALOGUE_FETCH_PICTURES=0`).
-`GET /api/parts/{id}/image?w=300` returns any picture as a PNG; the desktop app uses it.
+Product pages (not store searches) give us the main product photo (`og:image`, Amazon's
+main image, or structured data) and, where listed, the real price. Real prices are marked
+"shop price"; prices in different currencies are shown as separate ranges. Amazon pages
+often block automated requests and don't expose prices. Shop photos belong to the shops:
+fine for a hackathon demo, check terms before a public launch.
 
-Shop photos belong to the shops. Fine for a hackathon demo; check terms before a public launch.
+## Example upload files
 
-## Part format
+`frontend/examples/` has a complete example part: `gp2y0a21.json` (details),
+`gp2y0a21.xml` (MuJoCo model), `gp2y0a21.png` (photo, rendered with MuJoCo) and
+`gp2y0a21.step` (a simplified box body, made by `scripts/make_example_step.py`).
 
-Same fields as `desktop/catalog.json`, so the desktop app and the website share one
-format. The website adds `vendors` and `approved`:
+## Still to do
 
-```json
-{
-  "id": "hc-sr04",
-  "kind": "sensor",
-  "name": "HC-SR04",
-  "subtitle": "Ultrasonic range sensor",
-  "specs": { "Model range": "0.02–4.00 m" },
-  "behavior": { "min_m": 0.02, "max_m": 4.0 },
-  "vendors": [{ "name": "SparkFun", "url": "https://www.sparkfun.com/products/15569", "price": null, "currency": null }],
-  "model_content": "<mujoco>...</mujoco>"
-}
-```
-
-## Tentative plan
-
-**Overall aim:** make it easy to go from no robot to a simulated robot you can trust.
-Parts come with accurate physical properties and sensor behaviour, so neither people
-nor AI agents have to guess them.
-
-Three pieces sharing one part format:
-
-1. **Website / catalogue (this folder):** browse, upload and download parts, vendor
-   links and prices, review before publishing, About page and an agent setup prompt.
-2. **Local software (`desktop/`):** puts parts on a robot in MuJoCo, runs real Arduino
-   firmware in an emulator (AVR8js), shows a viewer or runs headless, logs each run.
-3. **Agent interface (planned):** an MCP server so an AI agent can search parts,
-   assemble a robot, run firmware and read the log. The user's agent can also use
-   Alloy's MCP server to analyse the logs.
-
-**Review rule:** uploaded part data waits for approval. Simulation code is never
-uploaded through the website; it only changes through reviewed GitHub pull requests.
-
-### Next steps (proposed)
-
-- [x] Catalogue website: browse, search, filter, part pages with vendors and prices
-- [x] Price ranges, pictures, ratings and comments
-- [ ] Replace dummy parts with real, checked ones
-- [ ] Check uploaded MuJoCo models actually load before approval
-- [ ] Logins, so only reviewers can approve
-- [ ] STEP file uploads and sensor profile editing
-- [x] Desktop app shows this catalogue (Component library → Browse shared catalogue…)
-- [ ] Agent fetches parts from this API
+- [ ] Real data: real prices for the store-search vendors, product links for the parts
+      without photos (L298N, ESP32 DevKit, TCRT5000, PLA, M3 kit), calibrated noise values
+- [ ] Logins with real accounts (the reviewer key is a stand-in)
+- [ ] Hosting, so the whole team shares one catalogue, and a hosted database (e.g. Supabase)
+- [ ] Desktop simulation of parts beyond the Uno + HC-SR04 (simulation side)
 - [ ] Confirm Alloy's log format with the Alloy team
-
-## Open questions
-
-- Where should visual setup live: the website, the local app, or both?
-- Which MCU emulators beyond Arduino Uno / AVR8js can we support?
-- What log format does Alloy accept?

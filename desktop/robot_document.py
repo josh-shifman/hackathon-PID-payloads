@@ -20,19 +20,32 @@ def numbers(values):
     return " ".join(f"{v:.9g}" for v in values)
 
 
-class RobotDocument:
+class RobotScene:
+    def __init__(self, source, folder):
+        self.source = source
+        self.folder = folder
+        self.path = folder / "scene.xml"
+
+    def add_to_zip(self, archive):
+        archive.write(self.path, "scene.xml")
+        for file in sorted((self.folder / "assets").glob("*")):
+            archive.write(file, file.relative_to(self.folder).as_posix())
+        license_file = self.source.parent / "LICENSE"
+        if license_file.is_file():
+            archive.write(license_file, "licenses/robot/LICENSE")
+
+
+class RobotDocument(RobotScene):
     def __init__(self, source):
         import mujoco
 
-        self.source = Path(source).resolve()
+        self.temp = tempfile.TemporaryDirectory(prefix="pid-robot-")
+        super().__init__(Path(source).resolve(), Path(self.temp.name))
         self.title = (
             "TurtleBot3 Burger"
             if self.source.name == SAMPLE.name
             else self.source.stem.replace("_", " ")
         )
-        self.temp = tempfile.TemporaryDirectory(prefix="pid-robot-")
-        self.folder = Path(self.temp.name)
-        self.path = self.folder / "scene.xml"
         try:
             suffix = self.source.suffix.lower()
             if suffix in (".obj", ".stl"):
@@ -196,13 +209,9 @@ class RobotDocument:
         tmp.replace(self.path)
         self.mounts = dict(mounts)
 
-    def add_to_zip(self, archive):
-        archive.write(self.path, "scene.xml")
-        for file in sorted((self.folder / "assets").glob("*")):
-            archive.write(file, file.relative_to(self.folder).as_posix())
-        license_file = self.source.parent / "LICENSE"
-        if license_file.is_file():
-            archive.write(license_file, "licenses/robot/LICENSE")
+    def snapshot(self, folder):
+        """Keep the assembled scene available while a firmware test runs."""
+        return RobotScene(self.source, shutil.copytree(self.folder, folder))
 
     def save_scene(self, destination):
         from os import replace

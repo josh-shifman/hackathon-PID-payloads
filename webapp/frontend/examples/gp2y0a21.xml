@@ -1,0 +1,18 @@
+<mujoco model="gp2y0a21">
+  <!-- Sharp GP2Y0A21YK0F IR distance sensor (example upload for the parts catalogue).
+       Body is about 44.5 x 18.9 x 13.5 mm. The beam leaves the front face along the
+       body's +X axis; MuJoCo rangefinders measure along their site's +Z, so the site is
+       turned to point +Z forward. -->
+  <compiler angle="radian"/>
+  <worldbody>
+    <body name="gp2y0a21">
+      <geom name="case" type="box" size="0.0068 0.0222 0.0095" mass="0.0035" rgba="0.12 0.12 0.13 1"/>
+      <geom name="emitter" type="cylinder" size="0.004 0.0015" pos="0.0074 -0.0085 0" zaxis="1 0 0" rgba="0.35 0.1 0.1 1"/>
+      <geom name="receiver" type="cylinder" size="0.004 0.0015" pos="0.0074 0.0085 0" zaxis="1 0 0" rgba="0.1 0.1 0.35 1"/>
+      <site name="beam" pos="0.009 0 0" zaxis="1 0 0"/>
+    </body>
+  </worldbody>
+  <sensor>
+    <rangefinder name="distance" site="beam"/>
+  </sensor>
+</mujoco>

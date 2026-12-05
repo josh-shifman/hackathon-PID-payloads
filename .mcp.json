@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "pid-catalogue": {
+      "command": "uv",
+      "args": ["run", "--directory", "webapp/backend", "python", "mcp_server.py"]
+    }
+  }
+}
