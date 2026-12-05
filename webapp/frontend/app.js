@@ -1,4 +1,4 @@
-// PID Payloads website. Plain JavaScript, no build step. All data comes from the backend API.
+// Actuate website. Plain JavaScript, no build step. All data comes from the backend API.
 // Pages:  #/  home   ·   #/parts[/<kind>]  catalogue   ·   #/part/<id>  one part
 // Links like #/#agent open the home page and scroll to that section.
 
@@ -22,7 +22,7 @@ const GROUPS = [
   { title: "Build", kinds: ["material", "hardware"], img: "img/robot-car.png", text: "Materials and standard hardware for the rest of the robot." },
 ];
 
-const AGENT_PROMPT = `Set up PID Payloads so you can simulate my robot.
+const AGENT_PROMPT = `Set up Actuate so you can simulate my robot.
 
 1. The parts catalogue API is at ${location.origin}/api (docs: ${location.origin}/docs).
    List parts with GET /api/parts and read one with GET /api/parts/{id}.
@@ -34,7 +34,7 @@ const AGENT_PROMPT = `Set up PID Payloads so you can simulate my robot.
 
 If you support MCP, connect to our catalogue tools instead (search_parts, get_part_bundle,
 list_profiles, inspect_part): run  uv run --directory webapp/backend python mcp_server.py
-from the PID Payloads repository.`;
+from the Actuate repository.`;
 
 // Build an element safely: text always goes in as text, never as HTML.
 function h(tag, attrs = {}, ...children) {
@@ -201,7 +201,7 @@ function homePage(scrollTo) {
         h("div", { class: "about" },
           h("p", {}, "We couldn't properly test our university robot until the night before the competition. " +
             "We had the CAD model, the parts and the firmware, but no easy way to simulate them together."),
-          h("p", {}, "PID Payloads is the tool we wished we'd had: a community library of simulation-ready parts, " +
+          h("p", {}, "Actuate is the tool we wished we'd had: a community library of simulation-ready parts, " +
             "plus software that runs real microcontroller firmware against them in MuJoCo."),
           h("p", { class: "muted" }, "Early prototype built at the Alloy Robotics hackathon. Parts marked “Example data” are placeholders.")))));
 

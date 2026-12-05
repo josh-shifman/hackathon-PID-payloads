@@ -23,13 +23,13 @@ from tkinter import messagebox, ttk
 import zipfile
 
 from core import CATALOG, ROOT, Workspace
-from theme import ACCENT, FIELD, LINE, PANEL, TEXT, wrap_to_width
+from theme import ACCENT, LINE, PANEL, SELECTED, SURFACE, TEXT, wrap_to_width
 
 
 SOURCE_SUFFIXES = {".ino", ".c", ".cpp", ".h", ".hpp"}
 TOKEN_COLORS = {
-    "comment": "#82aa73", "string": "#e9af8c", "directive": "#d3a9ed",
-    "keyword": "#83baff", "number": "#bde0a1", "call": "#e8d095",
+    "comment": "#526c47", "string": "#934328", "directive": "#75439a",
+    "keyword": "#225d9f", "number": "#386840", "call": "#78580b",
 }
 ARDUINO_TOKENS = re.compile(
     r'(?P<comment>//[^\n]*|/\*[\s\S]*?(?:\*/|\Z))'
@@ -246,7 +246,7 @@ class EditorPane(ttk.Frame):
         wrap_to_width(ttk.Label(self, textvariable=self.note)).pack(
             side="bottom", fill="x", padx=4, pady=(4, 0)
         )
-        self.host = tk.Frame(self, bg="#1e1e1e")
+        self.host = tk.Frame(self, bg=SURFACE)
         self.host.pack(fill="both", expand=True)
         if sys.platform == "darwin":
             self.font_size = 13
@@ -265,19 +265,9 @@ class EditorPane(ttk.Frame):
                 borderwidth=0,
             )
             style.map(
-                "Firmware.Treeview", background=[("selected", "#354c41")],
-                foreground=[("selected", ACCENT)],
+                "Firmware.Treeview", background=[("selected", SELECTED)],
+                foreground=[("selected", TEXT)],
             )
-            for orientation in ("Vertical", "Horizontal"):
-                style.configure(
-                    f"Firmware.{orientation}.TScrollbar",
-                    background=LINE, troughcolor=PANEL, bordercolor=PANEL,
-                    lightcolor=LINE, darkcolor=LINE, arrowcolor=TEXT, borderwidth=0,
-                )
-                style.map(
-                    f"Firmware.{orientation}.TScrollbar",
-                    background=[("active", "#52625c")],
-                )
             self.save = ttk.Button(
                 controls, text="Save sketch", command=self.save_sketch, state="disabled"
             )
@@ -293,7 +283,7 @@ class EditorPane(ttk.Frame):
                 sidebar, show="tree", selectmode="browse", style="Firmware.Treeview"
             )
             file_scroll = ttk.Scrollbar(
-                sidebar, command=self.files.yview, style="Firmware.Vertical.TScrollbar"
+                sidebar, command=self.files.yview
             )
             file_scroll.pack(side="right", fill="y")
             self.files.configure(yscrollcommand=file_scroll.set)
@@ -301,20 +291,19 @@ class EditorPane(ttk.Frame):
             self.files.column("#0", width=205, minwidth=120)
             self.files.bind("<<TreeviewSelect>>", self.select_file)
             self.file_paths = {}
-            scrollbar = ttk.Scrollbar(editor, style="Firmware.Vertical.TScrollbar")
+            scrollbar = ttk.Scrollbar(editor)
             scrollbar.pack(side="right", fill="y")
             self.buffer = tk.Text(
-                editor, bg="#1e1e1e", fg="#edf2ed", insertbackground="#edf2ed",
-                selectbackground="#354c41", font=("Menlo", self.font_size), padx=12, pady=10,
+                editor, bg=SURFACE, fg=TEXT, insertbackground=TEXT,
+                selectbackground=SELECTED, selectforeground=TEXT, font=("Menlo", self.font_size), padx=12, pady=10,
                 borderwidth=0, highlightthickness=1, highlightbackground=LINE,
-                highlightcolor=FIELD,
+                highlightcolor=ACCENT,
                 undo=True, wrap="none", state="disabled", yscrollcommand=scrollbar.set,
             )
             self.buffer.pack(fill="both", expand=True)
             scrollbar.configure(command=self.buffer.yview)
             horizontal = ttk.Scrollbar(
                 editor, orient="horizontal", command=self.buffer.xview,
-                style="Firmware.Horizontal.TScrollbar",
             )
             horizontal.pack(fill="x")
             self.buffer.configure(xscrollcommand=horizontal.set)
