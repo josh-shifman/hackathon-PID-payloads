@@ -1,5 +1,6 @@
-"""Native desktop component library. Run with Python 3.10+ and Tk."""
+"""Native desktop for designing and testing hardware assemblies."""
 
+import argparse
 import os
 import sqlite3
 import tempfile
@@ -11,168 +12,147 @@ from xml.etree.ElementTree import ParseError
 
 from core import CATALOG, ROOT, Workspace
 from illustration import draw
+from simulation import SimulationPanel
+from theme import (
+    ACCENT,
+    BG,
+    FIELD,
+    LINE,
+    MUTED,
+    PANEL,
+    TEXT,
+    button,
+    frame,
+    label,
+    scroll_panel,
+    setup,
+)
 
-PAPER, INK, MUTED, GREEN = "#f4f5ee", "#132d2a", "#4d655c", "#166149"
-RAIL, RAIL_TEXT = "#142e2b", "#e3f1e7"
-KINDS = {"board": "Microcontroller", "sensor": "Sensor"}
-ROLES = {
-    "model": "Simulation model",
-    "source": "Arduino sketch",
-    "firmware": "Compiled firmware",
+CAMERA = {
+    "id": "inspection-camera",
+    "name": "Inspection camera",
+    "kind": "camera",
+    "subtitle": "MuJoCo camera",
+    "version": "1.0",
+    "description": "Inspect the robot from a fixed viewpoint attached to a moving link.",
+    "specs": {
+        "Field of view": "55° vertical",
+        "Orientation": "Body-local yaw and pitch",
+        "Output": "MuJoCo camera view",
+    },
+    "provenance": "Scene camera. Use the camera control to look through its lens.",
 }
-TYPES = {"source": "*.ino", "firmware": "*.hex", "board": "*.json", "sensor": "*.xml"}
-
-
-def label(parent, text, size=11, color=INK, bold=False, **kwargs):
-    return tk.Label(
-        parent,
-        text=text,
-        fg=color,
-        bg=parent["bg"],
-        anchor="w",
-        font=("Segoe UI", size, "bold" if bold else "normal"),
-        **kwargs,
-    )
+PARTS = {**CATALOG, CAMERA["id"]: CAMERA}
+KINDS = {
+    "board": "Microcontroller",
+    "sensor": "Distance sensor",
+    "camera": "Scene camera",
+}
 
 
 class Library:
     def __init__(self, root, workspace):
         self.root, self.store = root, workspace
-        self.part_id = next(iter(CATALOG))
-        self.query = tk.StringVar()
+        self.part_id = "uno-r3"
         self.status = tk.StringVar(value="Local workspace")
+        self.search = tk.StringVar()
+        self.binding_fields = {
+            k: tk.StringVar(value=v) for k, v in workspace.bindings().items()
+        }
+        setup(root)
         root.title("PID Payloads  /  Component library")
-        root.geometry("1030x735")
-        root.minsize(780, 600)
-        root.configure(bg=PAPER)
-        style = ttk.Style()
-        style.theme_use("clam")
-        style.configure("TButton", font=("Segoe UI", 10), padding=(10, 6))
-        style.configure(
-            "Primary.TButton", background=GREEN, foreground="white", borderwidth=0
-        )
-        style.map("Primary.TButton", background=[("active", "#0c4939")])
-        style.configure("TNotebook", background=PAPER, borderwidth=0)
-        style.configure("TNotebook.Tab", font=("Segoe UI", 10), padding=(12, 6))
-        style.map("TNotebook.Tab", background=[("selected", "#d6e9d9")])
-        self.rail = tk.Frame(root, bg=RAIL, width=245, padx=16, pady=18)
-        self.rail.pack(side="left", fill="y")
-        self.rail.pack_propagate(False)
-        label(self.rail, "PID Payloads", 22, RAIL_TEXT, True).pack(anchor="w")
-        label(self.rail, "Component library", 12, "#a0c0b0").pack(
-            anchor="w", pady=(0, 24)
-        )
-        label(self.rail, "Find a component", 10, RAIL_TEXT).pack(anchor="w")
-        search = ttk.Entry(self.rail, textvariable=self.query)
-        search.pack(fill="x", pady=(5, 8))
-        ttk.Button(
-            self.rail, text="Browse online catalogue…", command=self.open_catalogue
-        ).pack(fill="x", pady=(0, 8))
-        self.items = tk.Frame(self.rail, bg=RAIL)
-        self.items.pack(fill="x")
-        self.query.trace_add("write", lambda *_: self.catalog())
-        self.assembly = tk.Frame(self.rail, bg=RAIL)
-        self.assembly.pack(side="bottom", fill="x")
-        main = tk.Frame(root, bg=PAPER, padx=22, pady=15)
+        root.geometry("1230x790")
+        root.minsize(970, 660)
+        top = frame(root, BG, padx=20, pady=11)
+        top.pack(fill="x")
+        mark = tk.Canvas(top, width=32, height=32, bg=BG, highlightthickness=0)
+        mark.pack(side="left", padx=(0, 10))
+        for offset in [0, 8, 16]:
+            mark.create_polygon(
+                1 + offset,
+                24,
+                8 + offset,
+                8,
+                14 + offset,
+                8,
+                7 + offset,
+                24,
+                fill=ACCENT,
+                outline="",
+            )
+        label(top, "PID Payloads", 17, bold=True).pack(side="left")
+        label(top, "Robotics workspace", 10, MUTED).pack(side="left", padx=16)
+        button(top, "Export project…", self.export, True).pack(side="right")
+        frame(root, LINE, height=1).pack(fill="x")
+        main = frame(root, BG, padx=18, pady=8)
         main.pack(fill="both", expand=True)
-        footer = tk.Frame(main, bg=PAPER)
-        footer.pack(side="bottom", fill="x", pady=(10, 0))
-        ttk.Button(
-            footer,
-            text="Export MuJoCo project…",
-            style="Primary.TButton",
-            command=self.export,
-        ).pack(side="right")
-        label(footer, "", 9, MUTED, textvariable=self.status, wraplength=310).pack(
-            side="left"
-        )
-        self.heading = tk.Frame(main, bg=PAPER)
-        self.heading.pack(fill="x", pady=(0, 10))
         self.tabs = ttk.Notebook(main)
         self.tabs.pack(fill="both", expand=True)
-        self.pages = {}
-        for title in ("Overview", "Models & firmware", "Robot bindings"):
-            wrapper = tk.Frame(self.tabs, bg=PAPER)
-            self.tabs.add(wrapper, text=title)
-            view = tk.Canvas(wrapper, bg=PAPER, highlightthickness=0)
-            bar = ttk.Scrollbar(wrapper, command=view.yview)
-            bar.pack(side="right", fill="y")
-            view.configure(yscrollcommand=bar.set)
-            view.pack(fill="both", expand=True)
-            page = tk.Frame(view, bg=PAPER, padx=10, pady=12)
-            item = view.create_window((0, 0), window=page, anchor="nw")
-            page.bind(
-                "<Configure>", lambda e, v=view: v.configure(scrollregion=v.bbox("all"))
-            )
-            view.bind(
-                "<Configure>",
-                lambda e, v=view, i=item: v.itemconfigure(i, width=e.width),
-            )
-            self.pages[title] = page
-        self.binding_fields = {}
-        self.build_bindings()
+        self.simulation = SimulationPanel(self.tabs, self)
+        self.tabs.add(self.simulation, text="Simulation")
+        self.library = frame(self.tabs, BG)
+        self.tabs.add(self.library, text="Component library")
+        self.rail = frame(self.library, PANEL, width=280, padx=16, pady=18)
+        self.rail.pack(side="left", fill="y", padx=(0, 10))
+        self.rail.pack_propagate(False)
+        label(self.rail, "Components", 18, bold=True).pack(anchor="w")
+        label(self.rail, "Search library", 10, MUTED).pack(anchor="w", pady=(16, 4))
+        ttk.Entry(self.rail, textvariable=self.search).pack(fill="x")
+        button(self.rail, "Browse online catalogue…", self.open_catalogue).pack(fill="x", pady=(8, 0))
+        self.items = frame(self.rail)
+        self.items.pack(fill="x", pady=12)
+        self.search.trace_add("write", lambda *_: self.catalog())
+        shell, self.detail = scroll_panel(self.library)
+        shell.pack(fill="both", expand=True)
+        bottom = frame(root, BG, padx=20, pady=5)
+        bottom.pack(fill="x")
+        label(bottom, "", 9, MUTED, textvariable=self.status).pack(anchor="w")
         self.refresh()
+        self.tabs.bind("<<NotebookTabChanged>>", self.tab_changed)
 
     @property
     def part(self):
-        return CATALOG[self.part_id]
+        return PARTS[self.part_id]
 
     @staticmethod
-    def clear(frame):
-        for child in frame.winfo_children():
+    def clear(parent):
+        for child in parent.winfo_children():
             child.destroy()
+
+    def tab_changed(self, _):
+        if self.tabs.select() != str(self.simulation):
+            self.simulation.close_native()
 
     def catalog(self):
         self.clear(self.items)
-        count = 0
-        for key, c in CATALOG.items():
+        found = False
+        for k, c in PARTS.items():
             if (
-                self.query.get().casefold()
-                not in (
-                    c["name"] + " " + c["subtitle"] + " " + KINDS[c["kind"]]
-                ).casefold()
+                self.search.get().lower()
+                not in (c["name"] + " " + KINDS[c["kind"]]).lower()
             ):
                 continue
-            count += 1
-            active = self.part_id == key
-            tk.Button(
+            found = True
+            selected = k == self.part_id
+            b = tk.Button(
                 self.items,
                 text=c["name"] + "\n" + KINDS[c["kind"]],
+                font=("Segoe UI", 11),
                 justify="left",
                 anchor="w",
                 padx=12,
-                pady=8,
+                pady=10,
+                bd=0,
                 relief="flat",
-                cursor="hand2",
-                font=("Segoe UI", 11),
-                bg="#30564b" if active else RAIL,
-                fg=RAIL_TEXT,
-                activebackground="#355c50",
-                activeforeground="white",
-                command=lambda k=key: self.inspect(k),
-            ).pack(fill="x", pady=2)
-        if not count:
-            label(self.items, "No matching components", 10, RAIL_TEXT).pack(anchor="w")
-
-    def load_example(self, target="bench"):
-        title = "SO-101 arm" if target == "so101" else "Sensor bench"
-        if not messagebox.askyesno(
-            "Load " + title,
-            f"Load the {title} with the Uno, HC-SR04 and example firmware? This replaces the current assembly, its bindings and any customised files for these two parts.",
-            parent=self.root,
-        ):
-            return
-        try:
-            self.store.load_example(target)
-        except (OSError, ValueError, sqlite3.Error) as err:
-            messagebox.showerror("Could not load example", str(err), parent=self.root)
-            return
-        for key, value in self.store.bindings().items():
-            self.binding_fields[key].set(value)
-        self.scene.set(title)
-        self.inspect("uno-r3")
-        self.tabs.select(2)
-        self.status.set(title + " ready to export")
+                bg=FIELD if selected else PANEL,
+                fg=ACCENT if selected else TEXT,
+                activebackground=FIELD,
+                activeforeground=ACCENT,
+                command=lambda key=k: self.inspect(key),
+            )
+            b.pack(fill="x", pady=1)
+        if not found:
+            label(self.items, "No matching components", color=MUTED).pack(anchor="w")
 
     def inspect(self, key):
         self.part_id = key
@@ -183,7 +163,7 @@ class Library:
         from catalogue_window import CatalogueWindow
 
         def show_in_library(key):
-            self.inspect(key)
+            self.show_library(key)
             self.root.lift()
 
         def use_model(key, filename, data):
@@ -192,241 +172,236 @@ class Library:
                 path = Path(folder) / filename
                 path.write_bytes(data)
                 self.store.attach(key, "model", path)
-            self.inspect(key)
+            self.show_library(key)
             self.status.set(f"{CATALOG[key]['name']} now uses the catalogue model")
 
         CatalogueWindow(self.root, local_ids=CATALOG, open_local=show_in_library, use_model=use_model)
 
+    def included(self):
+        if self.part["kind"] == "camera":
+            return "camera" in self.simulation.mounts
+        return self.store.picks().get(self.part["kind"]) == self.part_id
+
     def refresh(self):
         self.catalog()
-        self.clear(self.heading)
-        self.clear(self.assembly)
+        self.clear(self.detail)
         c = self.part
-        picks = self.store.picks()
-        label(self.assembly, "Your assembly", 12, RAIL_TEXT, True).pack(
-            anchor="w", pady=5
-        )
-        for kind, title in KINDS.items():
-            name = (
-                CATALOG[picks[kind]]["name"]
-                if kind in picks
-                else "Choose " + title.lower()
-            )
-            label(self.assembly, name, 10, "#bed5c5").pack(anchor="w")
-        ttk.Button(
-            self.assembly,
-            text="Load SO-101 example…",
-            command=lambda: self.load_example("so101"),
-        ).pack(anchor="w", pady=(10, 0))
-        ttk.Button(
-            self.assembly, text="Load bench example…", command=self.load_example
-        ).pack(anchor="w", pady=(10, 0))
         label(
-            self.heading, f"{KINDS[c['kind']]}   /   Profile v{c['version']}", 10, MUTED
+            self.detail, KINDS[c["kind"]] + "   /   v" + c["version"], 10, ACCENT
         ).pack(anchor="w")
-        action = ttk.Button(
-            self.heading,
-            text="Remove from assembly"
-            if picks.get(c["kind"]) == c["id"]
-            else "Add to assembly",
-            command=self.toggle_selection,
-            style="Primary.TButton",
+        head = frame(self.detail)
+        head.pack(fill="x", pady=(3, 5))
+        label(head, c["name"], 24, bold=True).pack(side="left")
+        button(
+            head,
+            "Configure in simulation" if self.included() else "Add to simulation",
+            self.add,
+            True,
+        ).pack(side="right")
+        label(self.detail, c["description"], 11, MUTED, wraplength=610).pack(
+            anchor="w", pady=(0, 15)
         )
-        action.pack(side="right", pady=6)
-        label(self.heading, c["name"], 23, INK, True).pack(anchor="w")
-        overview = self.pages["Overview"]
-        self.clear(overview)
-        draw(overview, c["kind"])
-        label(overview, c["subtitle"], 15, INK, True).pack(anchor="w")
-        label(
-            overview, c["description"], 10, MUTED, wraplength=485, justify="left"
-        ).pack(anchor="w", pady=(3, 10))
-        table = tk.Frame(overview, bg=PAPER)
-        table.pack(fill="x")
-        for row, (name, value) in enumerate(c["specs"].items()):
-            label(table, name, 10, MUTED).grid(
-                row=row, column=0, sticky="w", padx=(0, 18)
+        if c["kind"] in ("board", "sensor"):
+            draw(self.detail, c["kind"])
+        for name, value in c["specs"].items():
+            row = frame(self.detail)
+            row.pack(fill="x", pady=2)
+            label(row, name, 10, MUTED, width=17).pack(side="left")
+            label(row, value, 10).pack(side="left")
+        label(self.detail, c["provenance"], 9, MUTED, wraplength=600).pack(
+            anchor="w", pady=10
+        )
+        if c.get("source"):
+            button(
+                self.detail, c["reference"] + " ↗", lambda: webbrowser.open(c["source"])
+            ).pack(anchor="w")
+        if c["kind"] != "camera":
+            frame(self.detail, LINE, height=1).pack(fill="x", pady=14)
+            for role, title in (
+                ("model", "Simulation model"),
+                ("source", "Arduino sketch"),
+                ("firmware", "Compiled firmware"),
+            ):
+                if role != "model" and c["kind"] != "board":
+                    continue
+                row = frame(self.detail)
+                row.pack(fill="x", pady=3)
+                asset = self.store.asset(c["id"], role)
+                label(row, title, 10, bold=True, width=17).pack(side="left")
+                label(row, asset[0] if asset else "No file attached", 10, MUTED).pack(
+                    side="left"
+                )
+                button(row, "Choose file…", lambda r=role: self.attach(r)).pack(
+                    side="right"
+                )
+            if c["kind"] == "board":
+                label(
+                    self.detail,
+                    "Attach the sketch first, then the Uno application HEX exported from Arduino IDE.",
+                    9,
+                    MUTED,
+                    wraplength=610,
+                ).pack(anchor="w", pady=5)
+                button(self.detail, "Use example firmware", self.example_firmware).pack(
+                    anchor="w"
+                )
+        if self.included():
+            button(self.detail, "Remove from assembly", self.remove).pack(
+                anchor="w", pady=(12, 0)
             )
-            label(table, value, 10).grid(row=row, column=1, sticky="w")
-        label(overview, c["provenance"], 9, MUTED, wraplength=480, justify="left").pack(
-            anchor="w", pady=8
-        )
-        ttk.Button(
-            overview,
-            text=c["reference"] + " ↗",
-            command=lambda: webbrowser.open(c["source"]),
-        ).pack(anchor="w")
-        self.files()
+        self.simulation.update_summary()
 
-    def toggle_selection(self):
-        if self.store.picks().get(self.part["kind"]) == self.part_id:
-            self.store.remove(self.part["kind"])
-            self.status.set(self.part["name"] + " removed")
-        else:
+    def show_library(self, key=None):
+        if key:
+            self.inspect(key)
+        self.tabs.select(self.library)
+
+    def add(self):
+        kind = self.part["kind"]
+        if kind != "camera":
             self.store.select(self.part_id)
-            self.status.set(self.part["name"] + " added")
+        self.tabs.select(self.simulation)
+        self.simulation.edit_component(kind)
         self.refresh()
 
-    def files(self):
-        frame = self.pages["Models & firmware"]
-        self.clear(frame)
-        roles = (
-            ["model"]
-            if self.part["kind"] == "sensor"
-            else ["model", "source", "firmware"]
-        )
-        hints = {
-            "model": "A compatible model is included. Import a replacement to customise this profile.",
-            "source": "Optional .ino source. Changing the sketch clears its previous compiled image.",
-            "firmware": "In Arduino IDE select Arduino Uno, then Sketch → Export Compiled Binary. Choose the .hex without bootloader.",
-        }
-        for role in roles:
-            label(frame, ROLES[role], 14, INK, True).pack(anchor="w")
-            label(frame, hints[role], 10, MUTED, wraplength=470, justify="left").pack(
-                anchor="w", pady=3
-            )
-            asset = self.store.asset(self.part_id, role)
-            label(frame, asset[0] if asset else "No file attached", 10, GREEN).pack(
-                anchor="w"
-            )
-            ttk.Button(
-                frame,
-                text={
-                    "model": "Import model…",
-                    "source": "Attach sketch…",
-                    "firmware": "Attach compiled .hex…",
-                }[role],
-                command=lambda r=role: self.attach(r),
-            ).pack(anchor="w", pady=(3, 12))
-        if self.part["kind"] == "board":
-            ttk.Button(
-                frame,
-                text="Open example sketch folder",
-                command=lambda: os.startfile(ROOT / "examples" / "RangeControl"),
-            ).pack(anchor="w")
+    def remove(self):
+        kind = self.part["kind"]
+        if kind in ("sensor", "camera") and not self.simulation.remove_mount(kind):
+            return
+        if kind != "camera":
+            self.store.remove(kind)
+        self.refresh()
+
+    def toggle_selection(self):
+        if self.included():
+            self.remove()
+        else:
+            self.add()
 
     def attach(self, role):
-        pattern = TYPES[self.part["kind"] if role == "model" else role]
-        path = filedialog.askopenfilename(
+        pattern = {
+            "source": "*.ino",
+            "firmware": "*.hex",
+            "model": "*.json" if self.part["kind"] == "board" else "*.xml",
+        }[role]
+        name = filedialog.askopenfilename(
+            parent=self.root, filetypes=[(role.title(), pattern)]
+        )
+        if name:
+            try:
+                self.store.attach(self.part_id, role, Path(name))
+            except (ValueError, OSError, sqlite3.Error, ParseError) as err:
+                messagebox.showerror(
+                    "Could not attach file", str(err), parent=self.root
+                )
+                return
+            self.status.set("Attached " + Path(name).name)
+            self.refresh()
+
+    def example_firmware(self):
+        path = ROOT / "examples" / "RangeControl"
+        if self.store.asset("uno-r3", "firmware") and not messagebox.askyesno(
+            "Replace firmware",
+            "Use the bundled example sketch and compiled image?",
             parent=self.root,
-            title="Choose " + ROLES[role].lower(),
-            filetypes=[(ROLES[role], pattern)],
-        )
-        if not path:
-            return
-        try:
-            self.store.attach(self.part_id, role, Path(path))
-        except (OSError, ValueError, ParseError, sqlite3.Error) as err:
-            messagebox.showerror("Could not attach file", str(err), parent=self.root)
-            return
-        self.status.set("Saved " + Path(path).name)
-        self.files()
-
-    def build_bindings(self):
-        frame = self.pages["Robot bindings"]
-        label(frame, "Robot connection", 16, INK, True).pack(anchor="w")
-        label(
-            frame,
-            "Enter the names from your robot’s MJCF and the pins used in your sketch. The exported bundle carries these settings to the simulation runner.",
-            10,
-            MUTED,
-            wraplength=470,
-            justify="left",
-        ).pack(anchor="w", pady=(4, 12))
-        label(frame, "Export scene", 10).pack(anchor="w")
-        self.scene = tk.StringVar(
-            value="SO-101 arm"
-            if self.store.scene_target() == "so101"
-            else "Sensor bench"
-        )
-        scenes = ttk.Combobox(
-            frame,
-            textvariable=self.scene,
-            state="readonly",
-            values=("Sensor bench", "SO-101 arm"),
-        )
-        scenes.pack(anchor="w", pady=(2, 6))
-
-        def change_scene(event):
-            self.binding_fields["actuator"].set(
-                "gripper" if self.scene.get() == "SO-101 arm" else "probe_target"
-            )
-
-        scenes.bind("<<ComboboxSelected>>", change_scene)
-        values = self.store.bindings()
-        for key, title in (
-            ("site", "Sensor mount site"),
-            ("actuator", "Controlled actuator"),
-            ("trigger_pin", "TRIG · Arduino digital pin"),
-            ("echo_pin", "ECHO · Arduino digital pin"),
-            ("pwm_pin", "Command · Arduino PWM pin"),
         ):
-            label(frame, title, 10).pack(anchor="w")
-            field = tk.StringVar(value=values[key])
-            self.binding_fields[key] = field
-            ttk.Entry(frame, textvariable=field, width=35).pack(anchor="w", pady=(2, 6))
-        ttk.Button(frame, text="Save bindings", command=self.save_bindings).pack(
-            anchor="w", pady=7
-        )
+            return
+        self.store.attach("uno-r3", "source", path / "RangeControl.ino")
+        self.store.attach("uno-r3", "firmware", path / "RangeControl.ino.hex")
+        self.refresh()
 
     def save_bindings(self):
         try:
             self.store.save_bindings(
                 {k: v.get().strip() for k, v in self.binding_fields.items()},
-                "so101" if self.scene.get() == "SO-101 arm" else "bench",
+                self.store.scene_target(),
             )
         except (ValueError, sqlite3.Error) as err:
-            messagebox.showerror("Check robot bindings", str(err), parent=self.root)
+            self.simulation.info.set(str(err))
             return False
-        self.status.set("Robot bindings saved")
         return True
 
-    def export(self):
+    def ready(self):
         picks = self.store.picks()
-        for kind, title in KINDS.items():
-            if kind not in picks:
-                self.inspect(next(k for k, c in CATALOG.items() if c["kind"] == kind))
-                self.tabs.select(0)
-                self.status.set("Add a " + title.lower() + " to your assembly.")
-                return
-        if not self.store.asset(picks["board"], "firmware"):
-            self.inspect(picks["board"])
-            self.tabs.select(1)
-            self.status.set("Attach the compiled .hex before export.")
+        for key in ("uno-r3", "hc-sr04"):
+            if key not in picks.values():
+                self.show_library(key)
+                self.status.set("Add " + PARTS[key]["name"] + " to the simulation.")
+                return False
+        if not self.store.asset("uno-r3", "firmware"):
+            self.show_library("uno-r3")
+            self.status.set("Attach compiled firmware or choose Use example firmware.")
+            return False
+        return self.save_bindings()
+
+    def export(self):
+        if not self.ready():
             return
-        if not self.save_bindings():
-            self.tabs.select(2)
+        doc = self.simulation.doc
+        if doc and not self.simulation.prepare_robot():
             return
-        filename = filedialog.asksaveasfilename(
+        name = filedialog.asksaveasfilename(
             parent=self.root,
+            initialfile="Robot project.zip",
             defaultextension=".zip",
-            initialfile=(
-                "SO-101" if self.scene.get() == "SO-101 arm" else "Sensor bench"
-            )
-            + " MuJoCo.zip",
-            filetypes=[("Simulation bundle", "*.zip")],
+            filetypes=[("MuJoCo project", "*.zip")],
         )
-        if filename:
+        if name:
             try:
-                self.store.export(
-                    Path(filename),
-                    "so101" if self.scene.get() == "SO-101 arm" else "bench",
-                )
-            except (OSError, ValueError, sqlite3.Error, ParseError) as err:
+                self.store.export(Path(name), robot=doc)
+            except (ValueError, OSError, sqlite3.Error, ParseError) as err:
                 messagebox.showerror("Export failed", str(err), parent=self.root)
                 return
-            self.status.set("Extract the ZIP and open Run simulation.cmd")
+            self.status.set("Exported " + Path(name).name)
+
+    def load_example(self, target):
+        if not messagebox.askyesno(
+            "Load example",
+            "Replace the current component selections, bindings and firmware with the working example?",
+            parent=self.root,
+        ):
+            return
+        self.store.load_example(target)
+        for k, v in self.store.bindings().items():
+            self.binding_fields[k].set(v)
+        self.simulation.forget_document()
+        self.tabs.select(self.simulation)
+        self.simulation.run_preset()
+        self.refresh()
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--scene", type=Path)
+    parser.add_argument(
+        "--controls",
+        action="store_true",
+        help="Open the robot in the full MuJoCo controls pane.",
+    )
+    parser.add_argument("--native-host", type=int)
+    parser.add_argument("--signal", type=Path)
+    parser.add_argument("--firmware", type=Path)
+    args = parser.parse_args()
+    if args.native_host is not None:
+        from native_controls import launch
+
+        launch(args.scene, args.native_host, args.signal, args.firmware)
+        return
     root = tk.Tk()
     directory = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PID Payloads"
-    workspace = Workspace(directory / "library.sqlite3")
+    store = Workspace(directory / "library.sqlite3")
     try:
-        Library(root, workspace)
+        app = Library(root, store)
+
+        def open_workspace():
+            app.simulation.startup(args.scene)
+            if args.controls and app.simulation.model is not None:
+                root.after_idle(app.simulation.native_button.invoke)
+
+        root.after_idle(open_workspace)
         root.mainloop()
     finally:
-        workspace.db.close()
+        store.db.close()
 
 
 if __name__ == "__main__":
