@@ -20,6 +20,20 @@ def numbers(values):
     return " ".join(f"{v:.9g}" for v in values)
 
 
+def mount_axes(angles):
+    """Forward, image-right and up directions in the parent body's frame."""
+    yaw, pitch = map(math.radians, angles)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    return [cp * cy, cp * sy, sp], [sy, -cy, 0], [-sp * cy, -sp * sy, cp]
+
+
+TRANSDUCER_X = (-0.011, 0.011)
+TRANSDUCER_RADIUS = 0.008
+TRANSDUCER_HALF_DEPTH = 0.004
+CAMERA_HALF_DEPTH = 0.006
+
+
 class RobotScene:
     def __init__(self, source, folder):
         self.source = source
@@ -99,6 +113,13 @@ class RobotDocument(RobotScene):
                     names.add(name)
                     body.set("name", name)
             self.base = ET.tostring(root, encoding="utf-8")
+            # Name our visual-only cylinders so a placement ray can reach the
+            # robot underneath them when a mounted component is repositioned.
+            geom_names = {geom.get("name") for geom in root.iter("geom")}
+            prefix = "pid_transducer"
+            while any(f"{prefix}_{i}" in geom_names for i in range(len(TRANSDUCER_X))):
+                prefix += "_"
+            self.transducer_names = [f"{prefix}_{i}" for i in range(len(TRANSDUCER_X))]
             self.bodies = [b.get("name") for b in root.iter("body")]
             self.mounts = {}
             self.write({}, "front_range", None)
@@ -140,22 +161,11 @@ class RobotDocument(RobotScene):
             if parent is None:
                 raise ValueError("Choose a robot body for the mount.")
             xyz = [float(x) for x in pose["xyz"]]
-            yaw, pitch = map(math.radians, pose["angles"])
-            if not all(map(math.isfinite, [*xyz, yaw, pitch])):
+            if not all(map(math.isfinite, [*xyz, *pose["angles"]])):
                 raise ValueError("Enter finite mount coordinates and angles.")
-            forward = [
-                math.cos(pitch) * math.cos(yaw),
-                math.cos(pitch) * math.sin(yaw),
-                math.sin(pitch),
-            ]
+            forward, right, up = mount_axes(pose["angles"])
             if kind == "camera":
                 # MuJoCo cameras look down local -Z. X is the horizontal image axis.
-                right = [math.sin(yaw), -math.cos(yaw), 0]
-                up = [
-                    -math.sin(pitch) * math.cos(yaw),
-                    -math.sin(pitch) * math.sin(yaw),
-                    math.cos(pitch),
-                ]
                 ET.SubElement(
                     parent,
                     "camera",
@@ -186,13 +196,14 @@ class RobotDocument(RobotScene):
                     size=".001",
                     rgba=".60 .93 .42 .8",
                 )
-                for x in (-0.011, 0.011):
+                for name, x in zip(self.transducer_names, TRANSDUCER_X):
                     ET.SubElement(
                         frame,
                         "geom",
+                        name=name,
                         type="cylinder",
-                        pos=numbers([x, 0, -0.004]),
-                        size="0.008 0.004",
+                        pos=numbers([x, 0, -TRANSDUCER_HALF_DEPTH]),
+                        size=numbers([TRANSDUCER_RADIUS, TRANSDUCER_HALF_DEPTH]),
                         mass="0",
                         contype="0",
                         conaffinity="0",
