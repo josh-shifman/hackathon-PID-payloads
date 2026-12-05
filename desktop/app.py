@@ -29,6 +29,8 @@ from theme import (
     setup,
 )
 
+from workflow import WorkflowPanel
+
 CAMERA = {
     "id": "inspection-camera",
     "name": "Inspection camera",
@@ -93,6 +95,10 @@ class Library:
         button(top, "Export project…", self.export, True).pack(side="right")
         if on_close:
             button(top, "← Projects", self.close_project).pack(side="right", padx=(0, 8))
+        if project:
+            button(top, "Back to Workflow", lambda: self.tabs.select(self.workflow)).pack(
+                side="right", padx=(0, 8)
+            )
         frame(root, LINE, height=1).pack(fill="x")
         main = frame(root, BG, padx=18, pady=8)
         main.pack(fill="both", expand=True)
@@ -118,7 +124,11 @@ class Library:
         shell.pack(fill="both", expand=True)
         # Firmware editor: embedded VS Code for the selected board (Windows; see editor_pane.py).
         self.editor = EditorPane(self.tabs, self)
-        self.tabs.add(self.editor, text="VS Code")
+        self.tabs.add(self.editor, text="IDE")
+        if project:
+            self.workflow = WorkflowPanel(self.tabs, self)
+            self.tabs.insert(0, self.workflow, text="Workflow")
+            self.tabs.select(self.workflow)
         bottom = frame(root, BG, padx=20, pady=5)
         bottom.pack(fill="x")
         label(bottom, "", 9, MUTED, textvariable=self.status).pack(anchor="w")
@@ -277,6 +287,8 @@ class Library:
 
     def close_project(self):
         """Close this project and go back to the Home screen."""
+        if not self.save_before_close():
+            return
         self.editor.close()
         self.simulation.close_native()
         for child in self.root.winfo_children():
@@ -284,6 +296,12 @@ class Library:
         self.store.db.close()
         if self.on_close:
             self.on_close()
+
+    def save_before_close(self):
+        if self.editor.save_sketch():
+            return True
+        self.tabs.select(self.editor)
+        return False
 
     def show_library(self, key=None):
         if key:
@@ -300,6 +318,8 @@ class Library:
 
     def remove(self):
         kind = self.part["kind"]
+        if kind == "board" and not self.save_before_close():
+            return
         if kind in ("sensor", "camera") and not self.simulation.remove_mount(kind):
             return
         if kind != "camera":
@@ -430,7 +450,12 @@ def main():
         store = Workspace(directory / "library.sqlite3")
         try:
             app = Library(root, store)
-            root.protocol("WM_DELETE_WINDOW", lambda: (app.editor.close(), root.destroy()))
+            def close():
+                if app.save_before_close():
+                    app.editor.close()
+                    root.destroy()
+
+            root.protocol("WM_DELETE_WINDOW", close)
 
             def open_workspace():
                 app.simulation.startup(args.scene)
@@ -467,12 +492,7 @@ class Shell:
         for child in self.root.winfo_children():
             child.destroy()
         self.root.title("PID Payloads  /  Projects")
-        HomeScreen(self.root, self.open_project, self.open_catalogue).pack(fill="both", expand=True)
-
-    def open_catalogue(self):
-        from catalogue_window import CatalogueWindow
-
-        CatalogueWindow(self.root)
+        HomeScreen(self.root, self.open_project).pack(fill="both", expand=True)
 
     def open_path(self, path):
         import projects
@@ -501,7 +521,6 @@ class Shell:
                 for key, value in store.bindings().items():
                     self.library.binding_fields[key].set(value)
                 sim.forget_document()
-                self.library.tabs.select(sim)
                 sim.run_preset()
             else:
                 sim.startup(None)
@@ -510,6 +529,8 @@ class Shell:
 
     def quit(self):
         if self.library:
+            if not self.library.save_before_close():
+                return
             self.library.editor.close()
             self.library.simulation.close_native()
             self.library.store.db.close()

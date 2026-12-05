@@ -20,6 +20,20 @@ from runtime.run_sim import UnoRuntime, move_target
 from theme import ACCENT, BG, LINE, MUTED, button, frame, label, scroll_panel
 
 
+ROBOT_FILE_TYPES = (".xml", ".urdf", ".stl", ".obj")
+
+
+def ask_robot_file(parent):
+    return filedialog.askopenfilename(
+        parent=parent,
+        title="Import robot or mesh",
+        filetypes=[
+            ("Robot or mesh", " ".join("*" + suffix for suffix in ROBOT_FILE_TYPES)),
+            ("All files", "*.*"),
+        ],
+    )
+
+
 class SimulationPanel(ttk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent)
@@ -31,7 +45,7 @@ class SimulationPanel(ttk.Frame):
         self.native = self.native_timer = self.native_folder = None
         self.mounts = {}
         self.placing = None
-        self.resize_job = None
+        self.resize_job = self.zoom_job = None
         self.range_id = None
         self.camera_id = -1
         self.info = tk.StringVar(value="Import a robot to begin.")
@@ -62,6 +76,12 @@ class SimulationPanel(ttk.Frame):
         self.screen.bind("<ButtonPress-1>", self.start_drag)
         self.screen.bind("<B1-Motion>", self.orbit)
         self.screen.bind("<MouseWheel>", self.zoom)
+        self.precise_scroll = bool(self.tk.call("info", "commands", "tk::PreciseScrollDeltas"))
+        if self.precise_scroll:
+            self.screen.bind("<TouchpadScroll>", self.zoom_touchpad)
+        if self.tk.call("tk", "windowingsystem") == "x11":
+            self.screen.bind("<Button-4>", lambda _: self.zoom_by(1))
+            self.screen.bind("<Button-5>", lambda _: self.zoom_by(-1))
         self.screen.bind("<Configure>", self.resize_view)
         toolbar = frame(self.host, BG)
         toolbar.pack(fill="x", pady=(7, 0))
@@ -156,7 +176,7 @@ class SimulationPanel(ttk.Frame):
             )
         button(self.wiring, "Save wiring", self.save_wiring).pack(fill="x", pady=5)
         button(
-            self.wiring, "Edit sketch in VS Code", lambda: app.tabs.select(app.editor)
+            self.wiring, "Edit sketch in IDE", lambda: app.tabs.select(app.editor)
         ).pack(fill="x")
         self.mount_hint.configure(text="Choose a component to mount it on the robot.")
         self.actions = frame(q)
@@ -229,14 +249,7 @@ class SimulationPanel(ttk.Frame):
         self.summary.set("  ·  ".join(names) or "No components attached")
 
     def choose_xml(self):
-        name = filedialog.askopenfilename(
-            parent=self,
-            title="Import robot or mesh",
-            filetypes=[
-                ("Robot or mesh", "*.xml *.urdf *.stl *.obj"),
-                ("All files", "*.*"),
-            ],
-        )
+        name = ask_robot_file(self)
         if name:
             self.import_robot(Path(name))
 
@@ -898,9 +911,28 @@ class SimulationPanel(ttk.Frame):
             self.draw()
 
     def zoom(self, event):
-        if self.model is not None:
-            scale = math.exp(-0.12 if event.delta > 0 else 0.12)
-            self.camera.distance = max(0.02, min(10000, self.camera.distance * scale))
+        # Tk 8 on Aqua uses small integer deltas. Tk 9 wheel notches are 120.
+        aqua_legacy = sys.platform == "darwin" and not self.precise_scroll
+        return self.zoom_by(event.delta / (8 if aqua_legacy else 120))
+
+    def zoom_touchpad(self, event):
+        _, delta_y = self.tk.call("tk::PreciseScrollDeltas", event.delta)
+        return self.zoom_by(int(delta_y) / 36)
+
+    def zoom_by(self, steps):
+        if self.model is not None and self.camera_id < 0 and steps:
+            extent = self.model.stat.extent
+            scale = math.exp(-0.12 * max(-8, min(8, steps)))
+            self.camera.distance = max(
+                extent * 0.035, min(extent * 300, self.camera.distance * scale)
+            )
+            if self.zoom_job is None and not self.playing:
+                self.zoom_job = self.after(16, self.draw_zoom)
+        return "break"
+
+    def draw_zoom(self):
+        self.zoom_job = None
+        if self.renderer and self.screen.winfo_ismapped():
             self.draw()
 
     def stop_clock(self):
@@ -914,6 +946,8 @@ class SimulationPanel(ttk.Frame):
             self.stop_clock()
             if self.resize_job:
                 self.after_cancel(self.resize_job)
+            if self.zoom_job is not None:
+                self.after_cancel(self.zoom_job)
             if self.renderer:
                 self.renderer.close()
             self.resources.close()

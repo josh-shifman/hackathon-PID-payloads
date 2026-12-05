@@ -6,7 +6,7 @@ Open **PID Component Library.exe** on Windows. From the checkout, double-click *
 
 The app opens on a **Projects** home screen, like KiCad. **New project…** creates a folder with a `.pidproj` project file; **Open project…** opens an existing one; **Start from an example** creates a new project from the SO-101 firmware demo, the sensor bench or a clean TurtleBot3. Recent projects are listed for one-click opening.
 
-Each project folder keeps its own robot, mounts, parts, wiring and firmware (`workspace.sqlite3`) and its sketches (`sketches/<board>/`). Inside a project, the tabs are **Simulation**, **Component library**, **VS Code** and **Shared catalogue**. **← Projects** closes the project and returns home. `python desktop/app.py --project path/to/project` opens a project directly; `--scene` still opens a robot in the single shared workspace.
+Each project folder keeps its own robot, mounts, parts, wiring and firmware (`workspace.sqlite3`) and its sketches (`sketches/<board>/`). Each project opens on **Workflow**, with links to import a robot, choose and place parts, assign pins, edit firmware and simulate. Drop an MJCF, URDF, STL or OBJ onto the import box or choose **Browse files…**. A successful import opens **Simulation**. Use **Back to Workflow** in the project toolbar to return to the guide. **← Projects** closes the project and returns home. `python desktop/app.py --project path/to/project` opens a project directly; `--scene` still opens a robot in the single shared workspace.
 
 ## Build a robot assembly
 
@@ -19,11 +19,15 @@ Each project folder keeps its own robot, mounts, parts, wiring and firmware (`wo
 
 ## Edit and test a sketch
 
-Install Visual Studio Code and put Arduino CLI on PATH. Run `arduino-cli core install arduino:avr` once. Add an Uno, then choose **Controller wiring → Edit sketch in VS Code** or open the **VS Code** tab. Windows embeds the editor in the tab. On macOS and Linux, VS Code opens in its own window.
+Put Arduino CLI on PATH. Install Visual Studio Code if you use Windows or Linux. Run `arduino-cli core install arduino:avr` once. Add an Uno, then choose **Controller wiring → Edit sketch in IDE** or open the **IDE** tab. Windows embeds the editor in the tab. On macOS, select a file in the microcontroller tree and edit it directly. Save with **⌘S** or **Save sketch**. Use **A−** and **A+** or **⌘−** and **⌘=** to change the editor text size. **Run in MuJoCo** also saves pending edits before compiling. On Linux, VS Code opens in its own window.
 
 Mount the HC-SR04 and configure the controller wiring, or open the SO-101 firmware demo. Save your sketch, then click **Run in MuJoCo**. In a project, this compiles and attaches the sketch and firmware and runs them in the **Simulation** tab. In the single shared workspace opened with `--scene` or `--controls`, a separate viewer runs a snapshot of the robot, mounts and wiring captured at build start.
 
 Project sketches live under `sketches/<board>/` in the project folder. The single shared workspace keeps sketches under `PID Payloads/sketches` in the app data directory. To include an updated shared-workspace sketch in a portable export, attach the new source and compiled firmware in **Component library**.
+
+### Try a multi-file sketch
+
+From **Projects**, start a fresh **SO-101 firmware demo**. Copy all three files from [MultiFileFirmware](examples/MultiFileFirmware) into the new project's `sketches/uno-r3/` folder. If the IDE already created a `Robot.ino`, use the example copy in this test project. Open **IDE**, then choose **Run in MuJoCo**. In the simulation, **Far** drives the gripper and **Near** stops it. Edit `RangeDecision.cpp` and run again to test a change to the distance threshold or motor output.
 
 ## Shared parts catalogue
 
@@ -55,6 +59,6 @@ The local workspace saves the last imported path, confirmed mounts, component at
 * `core.py` holds the SQLite library and binding validation. Teammates can replace this layer while preserving the workspace interface. `project_export.py` writes the scene and runtime bundle.
 * `bridge.py` binds a MuJoCo rangefinder to the selected actuator. `runtime/mcu.cjs` executes AVR instructions and virtual GPIO through AVR8js. The upstream PICSimLab HC-SR04 implementation runs as WebAssembly against the simulated distance. The distance comes from a single ray. Physical calibration, acoustic reflections and additional MCU peripherals require further modeling.
 
-For source launches use Python with Tk, MuJoCo 4.1 and Node.js on PATH. Run `python -m unittest discover -s desktop -v` from the repository root. An optional `--scene path/to/scene.xml` argument opens a specific robot. Add `--controls` to open it directly in the full MuJoCo pane.
+For source launches use Python with Tk and MuJoCo 4.1, with Node.js on PATH for firmware. Install the desktop requirements with `python -m pip install -r desktop/requirements.txt`. The requirements include TkinterDnD2 for native file drops. The file picker is available without TkinterDnD2. Run `python -m unittest discover -s desktop -v` from the repository root. An optional `--scene path/to/scene.xml` argument opens a specific robot. Add `--controls` to open it directly in the full MuJoCo pane.
 
 [ROBOTIS TurtleBot3 model](https://github.com/ROBOTIS-GIT/robotis_mujoco_menagerie/tree/d8344c0dbe7a00208d0301111523dde65efc174a/robotis_tb3) · [MuJoCo viewer](https://mujoco.readthedocs.io/en/stable/programming/samples.html#simulate) · [AVR8js](https://github.com/wokwi/avr8js) · [PICSimLab sensor](https://github.com/lcgamboa/picsimlab/blob/cbc638a5f92a3e22282e077288222c6464e6a06f/src/parts/input_hcsr04.cc) · [SO-101 model](https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26/robotstudio_so101)
