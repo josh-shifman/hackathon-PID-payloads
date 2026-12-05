@@ -99,7 +99,9 @@ class Library:
         label(self.rail, "Components", 18, bold=True).pack(anchor="w")
         label(self.rail, "Search library", 10, MUTED).pack(anchor="w", pady=(16, 4))
         ttk.Entry(self.rail, textvariable=self.search).pack(fill="x")
-        button(self.rail, "Browse online catalogue…", self.open_catalogue).pack(fill="x", pady=(8, 0))
+        button(self.rail, "Browse shared catalogue…", self.open_catalogue).pack(
+            fill="x", pady=(8, 0)
+        )
         self.items = frame(self.rail)
         self.items.pack(fill="x", pady=12)
         self.search.trace_add("write", lambda *_: self.catalog())
@@ -165,11 +167,12 @@ class Library:
         self.refresh()
 
     def open_catalogue(self):
-        """The shared parts catalogue (same data as the website)."""
         from catalogue_window import CatalogueWindow
 
-        def show_in_library(key):
-            self.show_library(key)
+        def open_local(part_id):
+            self.search.set("")
+            self.show_library(part_id)
+            catalogue.destroy()
             self.root.lift()
 
         def use_model(key, filename, data):
@@ -179,9 +182,9 @@ class Library:
                 path.write_bytes(data)
                 self.store.attach(key, "model", path)
             self.show_library(key)
-            self.status.set(f"{CATALOG[key]['name']} now uses the catalogue model")
+            self.status.set(f"{PARTS[key]['name']} now uses the catalogue model")
 
-        CatalogueWindow(self.root, local_ids=CATALOG, open_local=show_in_library, use_model=use_model)
+        catalogue = CatalogueWindow(self.root, local_ids=PARTS, open_local=open_local, use_model=use_model)
 
     def included(self):
         if self.part["kind"] == "camera":
