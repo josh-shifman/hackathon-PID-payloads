@@ -9,6 +9,7 @@ from sqlmodel import Session, select
 
 from app.db import engine
 from app.dummy_parts import DUMMY_PARTS, DUMMY_REVIEWS
+from app.modelcheck import check_model
 from app.models import Part, Review
 
 DESKTOP = Path(__file__).resolve().parents[3] / "desktop"
@@ -29,11 +30,13 @@ VENDORS = {
         {"name": "SparkFun", "url": "https://www.sparkfun.com/ultrasonic-distance-sensor-hc-sr04.html"},
         {"name": "Amazon AU", "url": "https://www.amazon.com.au/dp/B07RGB4W8V"},
     ],
+    "uno-r3": [{"name": "SparkFun", "url": "https://www.sparkfun.com/products/11021"}],
 }
 
 # Extra product-page links for the dummy parts, next to their example store searches.
 EXTRA_VENDORS = {
     "tt-motor": [{"name": "Adafruit", "url": "https://www.adafruit.com/product/3777"}],
+    "wheel-65mm": [{"name": "Adafruit", "url": "https://www.adafruit.com/product/3766"}],
 }
 
 
@@ -70,12 +73,15 @@ def seed() -> None:
                 kept = [v for v in existing.vendors if v["url"] not in old_urls]
                 if new or len(kept) != len(existing.vendors):
                     existing.vendors, changed = kept + new, True
+                if not existing.model_check:
+                    existing.model_check, changed = check_model(existing.model_file, existing.model_content), True
                 if changed:
                     session.add(existing)
                 continue
             fields = {k: v for k, v in data.items() if k in Part.model_fields}
             fields["vendors"] = wanted_vendors
             fields.setdefault("images", IMAGES.get(data["id"], []))
+            fields["model_check"] = check_model(fields.get("model_file"), fields.get("model_content"))
             session.add(Part(**fields, approved=True))
         session.commit()
         reviewed = set(session.exec(select(Review.part_id)).all())

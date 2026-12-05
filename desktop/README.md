@@ -8,7 +8,7 @@ Press **N** in the running firmware viewer to put the orange target 10 cm along 
 
 ## Online catalogue
 
-Click **Browse online catalogue…** under the search box to open the shared parts catalogue: the same parts, pictures, prices, vendor links, ratings and comments as the website. Parts this app can already simulate (Uno, HC-SR04) are marked **Simulate in this app** and have an **Open in library** button.
+Click **Browse online catalogue…** under the search box to open the shared parts catalogue: the same parts, pictures, prices, vendor links, ratings and comments as the website. Parts this app can already simulate (Uno, HC-SR04) are marked **Simulate in this app**, with **Open in library** and **Use this model in my project** (replaces the part's model in your project with the catalogue's version, checked like a manual import). **Save part bundle…** saves any part's model, behaviour and profile as one JSON file.
 
 The catalogue comes from the website's backend, which must be running: `cd webapp/backend && uv run uvicorn app.main:app`. Set `PID_CATALOGUE_URL` to use a different address. You can also open the catalogue on its own with `python desktop/catalogue_window.py`.
 

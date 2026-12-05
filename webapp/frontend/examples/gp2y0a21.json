@@ -1,0 +1,29 @@
+{
+  "id": "gp2y0a21",
+  "kind": "sensor",
+  "name": "Sharp GP2Y0A21",
+  "subtitle": "Infrared distance sensor, 10–80 cm",
+  "description": "Analog IR distance sensor: its output voltage falls as the target gets further away. Example upload for the parts catalogue.",
+  "specs": {
+    "Range": "10–80 cm",
+    "Output": "Analog voltage (≈0.4–3.1 V)",
+    "Supply": "4.5–5.5 V",
+    "Update period": "≈38 ms",
+    "Size": "44.5 × 18.9 × 13.5 mm"
+  },
+  "behavior": {
+    "range_min_m": 0.1,
+    "range_max_m": 0.8,
+    "noise_std_m": 0.008,
+    "fov_deg": 10,
+    "update_hz": 26,
+    "latency_ms": 38
+  },
+  "vendors": [
+    { "name": "SparkFun", "url": "https://www.sparkfun.com/products/242" },
+    { "name": "Adafruit", "url": "https://www.adafruit.com/product/164" }
+  ],
+  "source": "https://global.sharp/products/device/lineup/data/pdf/datasheet/gp2y0a21yk_e.pdf",
+  "reference": "Sharp datasheet",
+  "provenance": "Example upload. Specs from the datasheet; noise is a guess until calibrated."
+}
