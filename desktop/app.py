@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 from xml.etree.ElementTree import ParseError
 
 from core import CATALOG, ROOT, Workspace
+from editor_pane import EditorPane
 from illustration import draw
 
 PAPER, INK, MUTED, GREEN = "#f4f5ee", "#132d2a", "#4d655c", "#166149"
@@ -108,6 +109,8 @@ class Library:
                 lambda e, v=view, i=item: v.itemconfigure(i, width=e.width),
             )
             self.pages[title] = page
+        self.editor = EditorPane(self.tabs, self)
+        self.tabs.add(self.editor, text="VS Code")
         self.binding_fields = {}
         self.build_bindings()
         self.refresh()
@@ -188,6 +191,7 @@ class Library:
         CatalogueWindow(self.root, local_ids=CATALOG, open_local=show_in_library)
 
     def refresh(self):
+        self.editor.refresh()
         self.catalog()
         self.clear(self.heading)
         self.clear(self.assembly)
@@ -413,7 +417,8 @@ def main():
     directory = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PID Payloads"
     workspace = Workspace(directory / "library.sqlite3")
     try:
-        Library(root, workspace)
+        library = Library(root, workspace)
+        root.protocol("WM_DELETE_WINDOW", lambda: (library.editor.close(), root.destroy()))
         root.mainloop()
     finally:
         workspace.db.close()
