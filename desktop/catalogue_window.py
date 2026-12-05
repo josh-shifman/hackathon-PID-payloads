@@ -18,9 +18,14 @@ import urllib.request
 import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
-PAPER, CARD, INK, MUTED, LINE = "#f4f5ee", "#ffffff", "#132d2a", "#4d655c", "#d9ddd1"
-GREEN, GREEN_SOFT, STAR, WARN = "#166149", "#e1efe7", "#d99a1e", "#fff1cf"
-FONT = "Segoe UI"
+from theme import ACCENT as GREEN
+from theme import BG as PAPER
+from theme import FIELD as GREEN_SOFT
+from theme import FONT, LINE, MUTED, setup
+from theme import PANEL as CARD
+from theme import TEXT as INK
+
+STAR, WARN = "#eac77d", "#382e1f"
 DEFAULT_URL = os.environ.get("PID_CATALOGUE_URL", "http://localhost:8000")
 
 
@@ -112,10 +117,14 @@ class Scrollable(tk.Frame):
         window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
         self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(window, width=e.width))
-        self.canvas.bind("<Enter>", lambda e: self.canvas.bind_all("<MouseWheel>", self._wheel))
-        self.canvas.bind("<Leave>", lambda e: self.canvas.unbind_all("<MouseWheel>"))
+        self.winfo_toplevel().bind("<MouseWheel>", self._wheel, add="+")
 
     def _wheel(self, event):
+        widget = event.widget
+        while widget is not self:
+            if widget is None or isinstance(widget, (ttk.Combobox, tk.Text)):
+                return
+            widget = getattr(widget, "master", None)
         step = -1 if event.delta > 0 else 1
         self.canvas.yview_scroll(step if abs(event.delta) < 120 else step * 3, "units")
 
@@ -284,7 +293,7 @@ class CatalogueWindow(tk.Toplevel):
         tag_row = tk.Frame(head, bg=PAPER)
         tag_row.pack(anchor="w")
         for tag in tags:
-            text(tag_row, f" {tag} ", 8, "#7a5600" if tag == "Example data" else GREEN,
+            text(tag_row, f" {tag} ", 8, STAR if tag == "Example data" else GREEN,
                  bg=WARN if tag == "Example data" else GREEN_SOFT).pack(side="left", padx=(0, 4))
         text(head, part["name"], 22, INK, True, wraplength=430).pack(anchor="w", pady=(6, 0))
         text(head, part["subtitle"], 11, MUTED).pack(anchor="w")
@@ -312,7 +321,7 @@ class CatalogueWindow(tk.Toplevel):
         self._section(page, f"Ratings and comments   {stars(part.get('rating'), part['review_count'])}", self._reviews, part)
         if is_example(part):
             text(page, "This is example data. Specs are typical values and prices are made up.", 9,
-                 "#7a5600", bg=WARN, padx=10, pady=6).pack(fill="x", pady=(12, 0))
+                 STAR, bg=WARN, padx=10, pady=6).pack(fill="x", pady=(12, 0))
 
     def _set_picture(self, label, part, index):
         image = self.picture(part, 300, index)
@@ -379,7 +388,8 @@ class CatalogueWindow(tk.Toplevel):
         ttk.Entry(row, textvariable=author, width=24).pack(side="left", padx=(6, 16))
         text(row, "Rating", 9, MUTED, bg=CARD).pack(side="left")
         ttk.Combobox(row, textvariable=rating, values=["5", "4", "3", "2", "1"], width=4, state="readonly").pack(side="left", padx=6)
-        comment = tk.Text(form, height=3, font=(FONT, 10), relief="solid", borderwidth=1, wrap="word")
+        comment = tk.Text(form, height=3, font=(FONT, 10), relief="solid", borderwidth=1, wrap="word",
+                          bg=GREEN_SOFT, fg=INK, insertbackground=INK)
         comment.pack(fill="x", pady=6)
 
         def post():
@@ -435,6 +445,7 @@ class CatalogueWindow(tk.Toplevel):
 if __name__ == "__main__":
     # Open the catalogue on its own:  python desktop/catalogue_window.py
     root = tk.Tk()
+    setup(root)
     root.withdraw()
     window = CatalogueWindow(root)
     window.protocol("WM_DELETE_WINDOW", root.destroy)

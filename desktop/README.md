@@ -17,11 +17,18 @@ On Windows, install Visual Studio Code and make Arduino CLI available on PATH. R
 
 The editor keeps a working sketch for each board under `%LOCALAPPDATA%\PID Payloads\sketches`. The first time you open a board, it starts from the attached sketch or the bundled example. To include a tested change in a portable export, attach the updated source and compiled firmware under **Models & firmware**.
 
-## Online catalogue
+## Shared parts catalogue
 
-In **Component library**, click **Browse online catalogue…** to open the shared parts catalogue: the same parts, pictures, prices, vendor links, ratings and comments as the website. Parts this app can already simulate (Uno, HC-SR04) are marked **Simulate in this app**, with **Open in library** and **Use this model in my project** (replaces the part's model in your project with the catalogue's version, checked like a manual import). **Save part bundle…** saves any part's model, behaviour and profile as one JSON file.
+Start the catalogue service from the checkout with the commands below. It creates or opens the catalogue SQLite database. Both the website and the desktop catalogue read from the same API.
 
-The catalogue comes from the website's backend, which must be running: `cd webapp/backend && uv run uvicorn app.main:app`. Set `PID_CATALOGUE_URL` to use a different address. You can also open the catalogue on its own with `python desktop/catalogue_window.py`.
+```powershell
+cd webapp/backend
+uv run uvicorn app.main:app
+```
+
+Open **Component library → Browse shared catalogue…** to search parts, filter by type, view specifications, pictures, prices and vendor links, read or post reviews, and download available model files. **Open in library** takes a supported part back to the desktop picker for placement or wiring. The Uno R3 and HC-SR04 have working runtime adapters; for those, **Use this model in my project** replaces the part's model in your project with the catalogue's version (checked like a manual import). **Save part bundle…** saves any part's model, behaviour and profile as one JSON file. Entries marked **Example data** use illustrative specifications and prices.
+
+The service defaults to `http://localhost:8000`. To use a teammate’s running service, set `PID_CATALOGUE_URL` before launching the desktop app. Offline robot editing and firmware simulation use the local workspace. To open just the catalogue window, run `python desktop/catalogue_window.py` from the checkout. See the [catalogue service guide](../webapp/README.md) for database setup and publishing.
 
 ## Simulation and export
 
