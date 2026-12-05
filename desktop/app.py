@@ -142,7 +142,8 @@ class Library:
                 continue
             found = True
             selected = k == self.part_id
-            b = tk.Button(
+            # A label, not tk.Button: macOS draws buttons white and ignores bg colours.
+            b = tk.Label(
                 self.items,
                 text=c["name"] + "\n" + KINDS[c["kind"]],
                 font=("Segoe UI", 11),
@@ -150,14 +151,14 @@ class Library:
                 anchor="w",
                 padx=12,
                 pady=10,
-                bd=0,
-                relief="flat",
+                cursor="hand2",
                 bg=FIELD if selected else PANEL,
                 fg=ACCENT if selected else TEXT,
-                activebackground=FIELD,
-                activeforeground=ACCENT,
-                command=lambda key=k: self.inspect(key),
             )
+            b.bind("<Button-1>", lambda _e, key=k: self.inspect(key))
+            if not selected:
+                b.bind("<Enter>", lambda _e, w=b: w.configure(bg=FIELD))
+                b.bind("<Leave>", lambda _e, w=b: w.configure(bg=PANEL))
             b.pack(fill="x", pady=1)
         if not found:
             label(self.items, "No matching components", color=MUTED).pack(anchor="w")
@@ -167,13 +168,15 @@ class Library:
         self.refresh()
 
     def open_catalogue(self):
-        from catalogue_window import CatalogueWindow
+        """Show the shared catalogue in its own tab (created the first time)."""
+        if getattr(self, "catalogue", None) is not None:
+            self.tabs.select(self.catalogue)
+            return
+        from catalogue_window import CataloguePanel
 
         def open_local(part_id):
             self.search.set("")
             self.show_library(part_id)
-            catalogue.destroy()
-            self.root.lift()
 
         def use_model(key, filename, data):
             # The library validates the file exactly like a manual import.
@@ -184,7 +187,9 @@ class Library:
             self.show_library(key)
             self.status.set(f"{PARTS[key]['name']} now uses the catalogue model")
 
-        catalogue = CatalogueWindow(self.root, local_ids=PARTS, open_local=open_local, use_model=use_model)
+        self.catalogue = CataloguePanel(self.tabs, local_ids=PARTS, open_local=open_local, use_model=use_model)
+        self.tabs.add(self.catalogue, text="Shared catalogue")
+        self.tabs.select(self.catalogue)
 
     def included(self):
         if self.part["kind"] == "camera":
