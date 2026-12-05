@@ -20,6 +20,7 @@ from tkinter import messagebox, ttk
 import zipfile
 
 from core import CATALOG, ROOT, Workspace
+from theme import wrap_to_width
 
 
 def code_executable():
@@ -149,7 +150,7 @@ class EditorPane(ttk.Frame):
         header.pack(fill="x", padx=4, pady=(4, 6))
         controls = ttk.Frame(header)
         controls.pack(side="right", padx=(8, 0))
-        self.run = ttk.Button(controls, text="Run in MuJoCo", style="Primary.TButton", command=self.test)
+        self.run = ttk.Button(controls, text="Run in Simulation", style="Primary.TButton", command=self.test)
         self.run.pack(side="left")
         self.open = ttk.Button(controls, text="Open VS Code", command=self.launch)
         ttk.Label(header, text="Target microcontroller").pack(anchor="w")
@@ -158,7 +159,9 @@ class EditorPane(ttk.Frame):
         self.details = ttk.Label(header)
         self.details.pack(anchor="w")
         self.note = tk.StringVar()
-        ttk.Label(self, textvariable=self.note).pack(side="bottom", anchor="w", padx=4, pady=(4, 0))
+        wrap_to_width(ttk.Label(self, textvariable=self.note)).pack(
+            side="bottom", fill="x", padx=4, pady=(4, 0)
+        )
         self.host = tk.Frame(self, bg="#1e1e1e")
         self.host.pack(fill="both", expand=True)
         self.host.bind("<Map>", lambda _: self.after_idle(self.activate))
@@ -189,7 +192,8 @@ class EditorPane(ttk.Frame):
             self.open.pack(side="left", before=self.run, padx=(0, 8))
         if board and self.winfo_ismapped() and not self.attempted:
             self.after_idle(self.activate)
-        self.run.configure(state="normal" if board and not self.busy else "disabled")
+        self.run.configure(text="Building…" if self.busy and self.library.project else "Run in Simulation",
+                           state="normal" if board and not self.busy else "disabled")
 
     def activate(self):
         if self.board and self.winfo_ismapped() and not self.attempted:
@@ -231,7 +235,7 @@ class EditorPane(ttk.Frame):
         except OSError as err:
             self.note.set(str(err))
         else:
-            self.note.set(f"VS Code opened in its own window (embedding needs Windows). Save, then Run in MuJoCo.  ·  {self.sketch}")
+            self.note.set(f"VS Code opened in its own window (embedding needs Windows). Save, then Run in Simulation.  ·  {self.sketch}")
         self.refresh()
 
     def launch(self):

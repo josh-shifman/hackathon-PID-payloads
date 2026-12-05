@@ -7,6 +7,7 @@ import time
 import tkinter as tk
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app import Library
 from core import Workspace
@@ -30,6 +31,9 @@ class SimulationPanelTest(unittest.TestCase):
                 root.update()
                 panel.run_preset()
                 self.assertIsNotNone(panel.runtime, panel.info.get())
+                self.assertEqual(panel.firmware_status.get(), "Firmware running")
+                self.assertEqual(panel.firmware_action["text"], "Change firmware…")
+                self.assertEqual(library.editor.run["text"], "Run in Simulation")
                 worker = panel.runtime.worker
                 for metres, active in ((0.47, True), (0.10, False)):
                     panel.set_target(metres)
@@ -42,6 +46,14 @@ class SimulationPanelTest(unittest.TestCase):
                     )
                     self.assertEqual(panel.runtime.last["duty"] > 0.1, active)
                 panel.toggle()
+                self.assertEqual(panel.firmware_status.get(), "Firmware paused")
+                other_hex = path / "different.hex"
+                other_hex.write_bytes(b":020000000000FE\n:00000001FF\n")
+                with patch("app.filedialog.askopenfilename", return_value=str(other_hex)):
+                    panel.firmware_action.invoke()
+                self.assertEqual(panel.firmware_status.get(), "Firmware paused · New build ready")
+                self.assertEqual(panel.firmware_action["text"], "Run new firmware")
+                self.assertIs(panel.runtime.worker, worker)
                 paused_at = panel.data.time
                 root.update()
                 self.assertEqual(paused_at, panel.data.time)
@@ -55,6 +67,8 @@ class SimulationPanelTest(unittest.TestCase):
                     encoding="utf-8",
                 )
                 self.assertTrue(panel.load(scene, firmware=False), panel.info.get())
+                self.assertEqual(panel.firmware_status.get(), "Physics only · Firmware ready")
+                self.assertEqual(panel.firmware_action["text"], "Start firmware")
                 self.assertIsNotNone(worker.poll())
                 self.assertFalse(panel.playing)
                 self.assertGreater(panel.image.width(), 0)
