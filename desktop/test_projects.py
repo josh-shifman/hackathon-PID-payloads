@@ -166,6 +166,10 @@ class RunInMujocoTests(unittest.TestCase):
                 sketch = lib.editor.prepare_sketch()
                 self.assertEqual(sketch.parent, project.folder / "sketches" / "uno-r3")
                 if lib.editor.buffer is not None:
+                    lib.tabs.select(lib.editor)
+                    root.update()
+                    lib.tabs.select(lib.workflow)
+                    root.update()
                     other = project.sketch_folder("second-controller") / "Pins.h"
                     other.parent.mkdir()
                     other.write_text("const int pin = 7; // trigger", encoding="utf-8")
