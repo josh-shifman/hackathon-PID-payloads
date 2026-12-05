@@ -15,25 +15,29 @@ The website side of Actuate: a Thingiverse-style catalogue of robot parts
 MuJoCo itself has no API; it's a library on the user's computer. This backend is the
 API, and it serves the files that get loaded into MuJoCo.
 
-## Run it
+## Run the catalogue locally
 
-Needs [uv](https://docs.astral.sh/uv/). From `webapp/backend`:
+Install [uv](https://docs.astral.sh/uv/). The backend requires Python 3.12 or newer. From the repository root, run:
 
-```bash
+```sh
+cd webapp/backend
 uv sync
-uv run uvicorn app.main:app --reload
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open <http://localhost:8000> for the website, or <http://localhost:8000/docs> for every
-API endpoint. Tests: `uv run pytest -q`.
+Keep this terminal open. The same process serves the [website](http://localhost:8000) and [API docs](http://localhost:8000/docs). Check startup at [API health](http://localhost:8000/api/health), which returns `"status": "ok"`. Run `uv run pytest -q` from `webapp/backend` to test the backend.
 
-On first start the database (`backend/data/catalogue.db`, not committed) is filled from
-`desktop/catalog.json` plus dummy parts (`backend/app/dummy_parts.py`). Delete it to reset.
-The server then fetches shop pictures and real prices in the background (turn off with
-`CATALOGUE_FETCH_PICTURES=0`).
+### Database and local files
 
-Set `CATALOGUE_DATA_DIR` to reuse a local catalogue across checkouts. This directory contains the SQLite database, cached pictures, and uploaded model files. The desktop defaults to `http://localhost:8000`.
+SQLite runs inside the backend process. On first start, the backend creates its tables and seeds the catalogue from `desktop/catalog.json` and the example parts. Restarting the backend reopens the same database.
 
+| Path from the repository root | Contents |
+| --- | --- |
+| `webapp/backend/data/catalogue.db` | Catalogue parts, reviews, profiles, and other backend records |
+| `webapp/backend/data/media/` | Uploaded pictures and cached vendor photos |
+| `webapp/backend/data/files/` | Uploaded part files, such as STEP models |
+
+Keep these together when moving or backing up a catalogue. To reuse the same catalogue from another checkout, set `CATALOGUE_DATA_DIR` to the absolute path to that existing `data` directory before starting the backend. An empty directory starts a fresh catalogue. The backend fetches vendor photos and prices in the background by default. Set `CATALOGUE_FETCH_PICTURES=0` before launch if you want to use the images already on disk.
 
 ## Save a catalogue part to a desktop project
 
@@ -43,7 +47,7 @@ Start Actuate and open the destination project. On any part page, click **Add to
 
 | Page | What it does |
 | --- | --- |
-| Home `#/` | Intro, rotating MuJoCo renders, catalogue sections, agent setup prompt, About |
+| Home `#/` | Intro, rotating MuJoCo renders, catalogue sections, Workflow, About |
 | Catalogue `#/parts` | Search, filter, sort by price or rating; pictures, price ranges, stars |
 | Part `#/part/<id>` | Vendors (cheapest first, real shop prices marked), specs, behaviour, MuJoCo check, model/STEP/bundle downloads, ratings and comments |
 | Upload `#/upload` | Add a part with a photo, MuJoCo model and STEP file. **Fill with example part** loads a complete example (Sharp GP2Y0A21 IR sensor) |
