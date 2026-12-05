@@ -2,6 +2,12 @@
 
 Open **PID Component Library.exe** on Windows. From the checkout, double-click **Launch Component Library.cmd**. The desktop has **Simulation** and **Component library** tabs. On first launch the simulation opens a stock TurtleBot3 Burger with no library hardware attached.
 
+## Projects
+
+The app opens on a **Projects** home screen, like KiCad. **New project…** creates a folder with a `.pidproj` project file; **Open project…** opens an existing one; **Start from an example** creates a new project from the SO-101 firmware demo, the sensor bench or a clean TurtleBot3. Recent projects are listed for one-click opening.
+
+Each project folder keeps its own robot, mounts, parts, wiring and firmware (`workspace.sqlite3`) and its sketches (`sketches/<board>/`). Inside a project, the tabs are **Simulation**, **Component library**, **VS Code** and **Shared catalogue**. **← Projects** closes the project and returns home. `python desktop/app.py --project path/to/project` opens a project directly; `--scene` still opens a robot in the single shared workspace.
+
 ## Build a robot assembly
 
 1. In **Simulation**, choose **Import robot…**. For the supplied TurtleBot3 example, extract the entire stock archive, keep its XML files and `assets` folder together and choose `scene_turtlebot3_burger.xml`. Or choose **Open an example… → Clean TurtleBot3**. MJCF and URDF imports can include a mechanism and its assets. A standalone STL or OBJ becomes a fixed body named `chassis`. Its coordinates are interpreted in metres.
@@ -13,7 +19,7 @@ Open **PID Component Library.exe** on Windows. From the checkout, double-click *
 
 ## Edit and test a sketch
 
-On Windows, install Visual Studio Code and make Arduino CLI available on PATH. Run `arduino-cli core install arduino:avr` once. Load the SO-101 example and select the **VS Code** tab. The target board and processor appear above the embedded sketch. Edit the sketch, save with **Ctrl+S**, then click **Run in MuJoCo**. The viewer opens in its own window with the assembly and bindings captured when you started the test.
+On Windows, install Visual Studio Code and make Arduino CLI available on PATH. Run `arduino-cli core install arduino:avr` once. Load the SO-101 example and select the **VS Code** tab. On macOS and Linux, VS Code opens in its own window instead of inside the tab, and the sketch lives in the project's `sketches` folder. **Run in MuJoCo** compiles the saved sketch with Arduino CLI (`brew install arduino-cli` and `arduino-cli core install arduino:avr` on macOS), attaches it to the project and runs it in the **Simulation** tab on the current robot. The target board and processor appear above the embedded sketch. Edit the sketch, save with **Ctrl+S**, then click **Run in MuJoCo**. The viewer opens in its own window with the assembly and bindings captured when you started the test.
 
 The editor keeps a working sketch for each board under `%LOCALAPPDATA%\PID Payloads\sketches`. The first time you open a board, it starts from the attached sketch or the bundled example. To include a tested change in a portable export, attach the updated source and compiled firmware under **Models & firmware**.
 

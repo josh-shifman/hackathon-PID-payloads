@@ -15,9 +15,8 @@ import threading
 import time
 import tkinter as tk
 from tkinter import messagebox, ttk
-import zipfile
 
-from core import CATALOG, ROOT, Workspace
+from core import CATALOG, ROOT
 
 
 def code_executable():
@@ -82,40 +81,23 @@ def configure_display():
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 
-def simulate(database, sketch, board, fqbn, cli, events):
+def compile_sketch(sketch, fqbn, cli, events):
+    """Worker thread: compile with Arduino CLI; report ("compiled", (sketch, hex)) or ("error", msg)."""
     try:
-        with tempfile.TemporaryDirectory(prefix="pid-test-") as temp:
+        with tempfile.TemporaryDirectory(prefix="pid-compile-") as temp:
             folder = Path(temp)
             source = folder / "Robot" / "Robot.ino"
             source.parent.mkdir()
             source.write_bytes(sketch)
             result = subprocess.run(
-                [cli, "compile", "--fqbn", fqbn, "--output-dir", str(folder / "build"),
-                 str(source.parent)], capture_output=True, text=True, errors="replace",
+                [cli, "compile", "--fqbn", fqbn, "--output-dir", str(folder / "build"), str(source.parent)],
+                capture_output=True, text=True, errors="replace",
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if result.returncode:
                 raise ValueError((result.stderr or result.stdout).strip())
-            store = Workspace(database)
-            try:
-                store.attach(board, "source", source)
-                store.attach(board, "firmware", folder / "build/Robot.ino.hex")
-                bundle = folder / "robot.zip"
-                store.export(bundle)
-            finally:
-                store.db.close()
-            project = folder / "project"
-            with zipfile.ZipFile(bundle) as archive:
-                archive.extractall(project)
-            runner = project / "MuJoCo Runner.exe"
-            command = [str(runner)] if runner.exists() else [sys.executable, "run_sim.py"]
-            events.put(("status", "Simulation running"))
-            subprocess.run(command + ["--project", "."], cwd=project, check=True,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        events.put(("done", "Simulation closed"))
-    except Exception as err:
+            events.put(("compiled", (sketch, (folder / "build" / "Robot.ino.hex").read_bytes())))
+    except Exception as err:  # reported to the user in the pane
         events.put(("error", str(err)))
-    finally:
-        database.unlink(missing_ok=True)
 
 
 class EditorPane(ttk.Frame):
@@ -144,7 +126,14 @@ class EditorPane(ttk.Frame):
         self.host.pack(fill="both", expand=True)
         self.host.bind("<Map>", lambda _: self.after_idle(self.activate))
         self.host.bind("<Configure>", self.resize)
-        self.after(200, self.poll)
+        self.poll_job = self.after(200, self.poll)
+        self.bind("<Destroy>", self.destroyed)
+
+    def destroyed(self, event):
+        # Stop the polling timer when the pane goes away (e.g. the project is closed).
+        if event.widget is self and self.poll_job:
+            self.after_cancel(self.poll_job)
+            self.poll_job = None
 
     def refresh(self):
         board = self.library.store.picks().get("board")
@@ -162,7 +151,7 @@ class EditorPane(ttk.Frame):
             self.open.pack(side="left", before=self.run, padx=(0, 8))
         if board and self.winfo_ismapped() and not self.attempted:
             self.after_idle(self.activate)
-        self.run.configure(state="normal" if board and self.hwnd and not self.busy else "disabled")
+        self.run.configure(state="normal" if board and not self.busy else "disabled")
 
     def activate(self):
         if self.board and self.winfo_ismapped() and not self.attempted:
@@ -175,19 +164,53 @@ class EditorPane(ttk.Frame):
             self.process.terminate()
         self.process = self.hwnd = None
 
+    def prepare_sketch(self):
+        """The board's working sketch: in the open project's folder, or the app data folder."""
+        project = getattr(self.library, "project", None)
+        if project:
+            folder = project.sketch_folder(self.board)
+        else:
+            folder = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "PID Payloads" / "sketches" / self.board
+        folder.mkdir(parents=True, exist_ok=True)
+        self.sketch = folder / "Robot.ino"
+        if not self.sketch.exists():
+            asset = self.library.store.asset(self.board, "source")
+            self.sketch.write_bytes(asset[1] if asset else
+                                    (ROOT / "examples/RangeControl/RangeControl.ino").read_bytes())
+        return self.sketch
+
+    def open_external(self):
+        """macOS/Linux: open the sketch in a normal VS Code window."""
+        code = shutil.which("code") or next((str(p) for p in (
+            Path("/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"),
+            Path.home() / "Applications/Visual Studio Code.app/Contents/Resources/app/bin/code") if p.exists()), None)
+        if not code:
+            self.note.set(f"Install VS Code (with its 'code' command) to edit the sketch, or edit {self.sketch} in any editor.")
+            self.refresh()
+            return
+        try:
+            subprocess.Popen([code, "--new-window", str(self.sketch)])
+        except OSError as err:
+            self.note.set(str(err))
+        else:
+            self.note.set(f"VS Code opened in its own window (embedding needs Windows). Save, then Run in MuJoCo.  ·  {self.sketch}")
+        self.refresh()
+
     def launch(self):
         if self.process or not self.board:
             return
         self.attempted = True
         try:
+            if os.name != "nt":
+                self.prepare_sketch()
+                self.open_external()
+                return
             exe = code_executable()
-            folder = Path(os.environ["LOCALAPPDATA"]) / "PID Payloads" / "sketches" / self.board
-            folder.mkdir(parents=True, exist_ok=True)
-            self.sketch = folder / "Robot.ino"
-            if not self.sketch.exists():
-                asset = self.library.store.asset(self.board, "source")
-                self.sketch.write_bytes(asset[1] if asset else
-                                        (ROOT / "examples/RangeControl/RangeControl.ino").read_bytes())
+            self.prepare_sketch()
+            if os.name != "nt":
+                # Embedding VS Code needs Windows; elsewhere open it in its own window.
+                self.open_external()
+                return
             profile = tempfile.mkdtemp(prefix="pid-vscode-")
             user = Path(profile) / "User"
             user.mkdir()
@@ -227,10 +250,12 @@ class EditorPane(ttk.Frame):
             fit_window(self.hwnd, self.host)
 
     def poll(self):
+        if not self.winfo_exists():  # the project was closed
+            return
         if self.process and self.process.poll() is not None:
             self.process = self.hwnd = None
             self.refresh()
-        if self.process and not self.hwnd:
+        if self.process and not self.hwnd and os.name == "nt":
             try:
                 self.hwnd = embed_window(self.process.pid, self.host)
                 if not self.hwnd and time.monotonic() >= self.deadline:
@@ -246,6 +271,10 @@ class EditorPane(ttk.Frame):
                 self.refresh()
         while not self.events.empty():
             kind, message = self.events.get_nowait()
+            if kind == "compiled":
+                self.busy = False
+                self.run_compiled(*message)
+                continue
             if kind in ("done", "error"):
                 self.busy = False
                 self.refresh()
@@ -254,34 +283,47 @@ class EditorPane(ttk.Frame):
                 messagebox.showerror("Firmware test failed", message, parent=self)
             else:
                 self.note.set(message)
-        self.after(200, self.poll)
+        self.poll_job = self.after(200, self.poll)
 
     def test(self):
+        """Compile the saved sketch, attach it to this project, and run it in the Simulation tab."""
         cli = shutil.which("arduino-cli")
         store = self.library.store
         if not cli:
-            self.note.set("Install Arduino CLI and the arduino:avr core to compile the sketch.")
+            install = ("brew install arduino-cli" if sys.platform == "darwin" else "install Arduino CLI")
+            self.note.set(f"Compiling needs Arduino CLI: {install}, then  arduino-cli core install arduino:avr")
             return
         if not store.picks().get("sensor"):
             self.note.set("Add the range sensor to your assembly before testing.")
             return
-        if not self.library.save_bindings():
-            return
         try:
+            self.prepare_sketch()
             sketch = self.sketch.read_bytes()
             fqbn = json.loads(store.asset(self.board, "model")[1])["fqbn"]
-            with tempfile.NamedTemporaryFile(suffix=".sqlite3", delete=False) as file:
-                database = Path(file.name)
-            snapshot = sqlite3.connect(database)
-            try:
-                store.db.backup(snapshot)
-            finally:
-                snapshot.close()
-        except (ValueError, OSError, sqlite3.Error) as err:
+        except (ValueError, OSError, KeyError, TypeError) as err:
             self.note.set(str(err))
             return
         self.busy = True
         self.refresh()
         self.note.set("Compiling saved sketch for " + fqbn)
-        threading.Thread(target=simulate, daemon=True,
-                         args=(database, sketch, self.board, fqbn, cli, self.events)).start()
+        threading.Thread(target=compile_sketch, daemon=True, args=(sketch, fqbn, cli, self.events)).start()
+
+    def run_compiled(self, sketch, firmware):
+        """Back on the UI thread: attach the new build and run it on the robot in Simulation."""
+        store = self.library.store
+        try:
+            with tempfile.TemporaryDirectory(prefix="pid-build-") as temp:
+                source, hexfile = Path(temp) / "Robot.ino", Path(temp) / "Robot.ino.hex"
+                source.write_bytes(sketch)
+                hexfile.write_bytes(firmware)
+                store.attach(self.board, "source", source)
+                store.attach(self.board, "firmware", hexfile)
+        except (ValueError, OSError, sqlite3.Error) as err:
+            self.note.set(f"Built, but couldn't attach the firmware: {err}")
+            self.refresh()
+            return
+        self.note.set("Firmware built and attached. Running in the Simulation tab.")
+        self.refresh()
+        sim = self.library.simulation
+        self.library.tabs.select(sim)
+        sim.run_on_robot()
