@@ -21,7 +21,7 @@ def test_catalogue_is_seeded_from_desktop_catalog(client):
 def test_dummy_parts_are_seeded_with_prices(client):
     parts = {p["id"]: p for p in client.get("/api/parts").json()}
     assert {"tt-motor", "wheel-65mm", "pla-filament"} <= parts.keys()
-    assert all(v["price"] for v in parts["tt-motor"]["vendors"])
+    assert sum(1 for v in parts["tt-motor"]["vendors"] if v["price"]) == 3
 
 
 def test_filter_and_search(client):

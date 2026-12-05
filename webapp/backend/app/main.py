@@ -4,17 +4,19 @@ Run from webapp/backend:  uv run uvicorn app.main:app --reload
 Website: http://localhost:8000   API docs: http://localhost:8000/docs
 """
 
+import io
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import mujoco
-from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, or_
 from sqlmodel import Session, col, select
 
 from app.db import get_session, init_db
+from app.images import MEDIA_DIR, ImageFetchError, image_from_vendor
 from app.models import Part, PartIn, PartOut, Review, ReviewIn, ReviewOut
 from app.seed import seed
 
@@ -142,6 +144,59 @@ def add_review(part_id: str, item: ReviewIn, session: Session = Depends(get_sess
     session.refresh(review)
     return review
 
+
+@app.post("/api/parts/{part_id}/images/from-vendors")
+def images_from_vendors(part_id: str, session: Session = Depends(get_session)):
+    """Download the product picture from each vendor link (product pages only, not searches)."""
+    part = get_part_or_404(session, part_id)
+    added, failed = [], []
+    for vendor in part.vendors:
+        try:
+            url = image_from_vendor(vendor["url"], f"{part.id}-{vendor['name']}")
+        except ImageFetchError as exc:
+            failed.append({"vendor": vendor["name"], "reason": str(exc)})
+            continue
+        if url not in part.images and url not in added:
+            added.append(url)
+    if added:
+        # Shop pictures first: they show the real product. Our renders stay as extras.
+        part.images = added + [u for u in part.images if u not in added]
+        session.add(part)
+        session.commit()
+    return {"added": added, "failed": failed, "images": part.images}
+
+
+def local_image_path(url: str) -> Path | None:
+    """Map an image URL we serve ourselves to its file on disk."""
+    for prefix, folder in (("/media/", MEDIA_DIR), ("/img/", FRONTEND_DIR / "img")):
+        if url.startswith(prefix):
+            path = (folder / url.removeprefix(prefix)).resolve()
+            if path.is_relative_to(folder.resolve()) and path.is_file():
+                return path
+    return None
+
+
+@app.get("/api/parts/{part_id}/image")
+def part_image(part_id: str, index: int = 0, w: int = Query(320, ge=32, le=900), session: Session = Depends(get_session)):
+    """One of the part's pictures as a PNG of width `w`. Used by the desktop app,
+    which can only show PNGs."""
+    from PIL import Image
+
+    part = get_part_or_404(session, part_id)
+    path = local_image_path(part.images[index]) if 0 <= index < len(part.images) else None
+    if not path:
+        raise HTTPException(404, "No picture for this part")
+    with Image.open(path) as picture:
+        picture = picture.convert("RGBA")
+        picture.thumbnail((w, w * 2))
+        out = io.BytesIO()
+        picture.save(out, "PNG")
+    return Response(out.getvalue(), media_type="image/png")
+
+
+# Pictures downloaded from vendor pages.
+MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/media", StaticFiles(directory=MEDIA_DIR), name="media")
 
 # The website. Mounted last so the /api routes above take priority.
 if FRONTEND_DIR.is_dir():

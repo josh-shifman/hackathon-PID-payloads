@@ -23,8 +23,17 @@ IMAGES = {
 }
 
 # Website-only data for the real parts. Prices left empty until someone checks them.
+# Links are specific product pages (checked by hand), so their pictures can be fetched.
 VENDORS = {
-    "hc-sr04": [{"name": "SparkFun", "url": "https://www.sparkfun.com/products/15569"}],
+    "hc-sr04": [
+        {"name": "SparkFun", "url": "https://www.sparkfun.com/ultrasonic-distance-sensor-hc-sr04.html"},
+        {"name": "Amazon AU", "url": "https://www.amazon.com.au/dp/B07RGB4W8V"},
+    ],
+}
+
+# Extra product-page links for the dummy parts, next to their example store searches.
+EXTRA_VENDORS = {
+    "tt-motor": [{"name": "Adafruit", "url": "https://www.adafruit.com/product/3777"}],
 }
 
 
@@ -49,13 +58,23 @@ def desktop_parts() -> list[dict]:
 def seed() -> None:
     with Session(engine) as session:
         for data in desktop_parts() + DUMMY_PARTS:
+            wanted_vendors = data.get("vendors", []) + EXTRA_VENDORS.get(data["id"], [])
             existing = session.get(Part, data["id"])
             if existing:
+                changed = False
                 if not existing.images and data["id"] in IMAGES:  # older databases had no pictures
-                    existing.images = IMAGES[data["id"]]
+                    existing.images, changed = IMAGES[data["id"]], True
+                known = {v["url"] for v in existing.vendors}
+                new = [v for v in wanted_vendors if v["url"] not in known]
+                old_urls = {"https://www.sparkfun.com/products/15569"}  # replaced by the product page above
+                kept = [v for v in existing.vendors if v["url"] not in old_urls]
+                if new or len(kept) != len(existing.vendors):
+                    existing.vendors, changed = kept + new, True
+                if changed:
                     session.add(existing)
                 continue
             fields = {k: v for k, v in data.items() if k in Part.model_fields}
+            fields["vendors"] = wanted_vendors
             fields.setdefault("images", IMAGES.get(data["id"], []))
             session.add(Part(**fields, approved=True))
         session.commit()

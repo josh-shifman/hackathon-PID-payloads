@@ -6,6 +6,12 @@ Launch **PID Component Library.exe** or double-click **Launch Component Library.
 
 Press **N** in the running firmware viewer to put the orange target 10 cm along the sensor ray. Press **F** for 47 cm. The bundled Arduino sketch measures the virtual HC-SR04 echo and changes its PWM command at 20 cm. On the SO-101 preset, this changes the gripper position. The bench preset uses a linear probe. Targets are placed relative to the ray at the time of the keypress.
 
+## Online catalogue
+
+Click **Browse online catalogue…** under the search box to open the shared parts catalogue: the same parts, pictures, prices, vendor links, ratings and comments as the website. Parts this app can already simulate (Uno, HC-SR04) are marked **Simulate in this app** and have an **Open in library** button.
+
+The catalogue comes from the website's backend, which must be running: `cd webapp/backend && uv run uvicorn app.main:app`. Set `PID_CATALOGUE_URL` to use a different address. You can also open the catalogue on its own with `python desktop/catalogue_window.py`.
+
 ## Bring your own firmware
 
 1. Add an Arduino Uno R3 and HC-SR04 to the assembly. **Models & firmware** shows their included profiles and offers replacement imports. The Uno takes a compatible JSON configuration, and the sensor takes a single site-mounted MJCF rangefinder fragment.

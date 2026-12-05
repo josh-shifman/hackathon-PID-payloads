@@ -51,6 +51,19 @@ assembled from the catalogue's own part models. To re-render them:
 | `POST /api/parts/{id}/approve` | Approve a part so it appears in the catalogue |
 | `GET /api/parts/{id}/reviews` | Ratings and comments for a part |
 | `POST /api/parts/{id}/reviews` | Rate a part 1–5 and leave a comment |
+| `POST /api/parts/{id}/images/from-vendors` | Download product photos from the vendor links |
+| `GET /api/parts/{id}/image?w=` | A part's picture as a PNG (for the desktop app) |
+
+## Pictures from shop links
+
+On a part page, **Get pictures from shop links** downloads the product photo from each vendor
+link (`POST /api/parts/{id}/images/from-vendors`). It reads the page's standard `og:image` tag
+(Amazon: its main product image). It works for **product pages**, not store search pages, and
+some shops (Amazon especially) sometimes block it. Pictures are saved under
+`backend/data/media/` (not committed), so each computer fetches its own copy.
+`GET /api/parts/{id}/image?w=300` returns any picture as a PNG; the desktop app uses it.
+
+Shop photos belong to the shops. Fine for a hackathon demo; check terms before a public launch.
 
 ## Part format
 
@@ -97,7 +110,8 @@ uploaded through the website; it only changes through reviewed GitHub pull reque
 - [ ] Check uploaded MuJoCo models actually load before approval
 - [ ] Logins, so only reviewers can approve
 - [ ] STEP file uploads and sensor profile editing
-- [ ] Desktop app and agent fetch parts from this API
+- [x] Desktop app shows this catalogue (Browse online catalogue…)
+- [ ] Agent fetches parts from this API
 - [ ] Confirm Alloy's log format with the Alloy team
 
 ## Open questions
