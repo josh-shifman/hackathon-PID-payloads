@@ -6,6 +6,12 @@ Launch **PID Component Library.exe** or double-click **Launch Component Library.
 
 Press **N** in the running firmware viewer to put the orange target 10 cm along the sensor ray. Press **F** for 47 cm. The bundled Arduino sketch measures the virtual HC-SR04 echo and changes its PWM command at 20 cm. On the SO-101 preset, this changes the gripper position. The bench preset uses a linear probe. Targets are placed relative to the ray at the time of the keypress.
 
+## Edit and test a sketch
+
+On Windows, install Visual Studio Code and make Arduino CLI available on PATH. Run `arduino-cli core install arduino:avr` once. Load the SO-101 example and select the **VS Code** tab. The target board and processor appear above the embedded sketch. Edit the sketch, save with **Ctrl+S**, then click **Run in MuJoCo**. The viewer opens in its own window with the assembly and bindings captured when you started the test.
+
+The editor keeps a working sketch for each board under `%LOCALAPPDATA%\PID Payloads\sketches`. The first time you open a board, it starts from the attached sketch or the bundled example. To include a tested change in a portable export, attach the updated source and compiled firmware under **Models & firmware**.
+
 ## Online catalogue
 
 Click **Browse online catalogue…** under the search box to open the shared parts catalogue: the same parts, pictures, prices, vendor links, ratings and comments as the website. Parts this app can already simulate (Uno, HC-SR04) are marked **Simulate in this app** and have an **Open in library** button.
