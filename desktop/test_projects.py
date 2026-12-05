@@ -183,6 +183,15 @@ class RunInMujocoTests(unittest.TestCase):
                     self.assertTrue(editor.buffer.tag_ranges("comment"))
                     self.assertTrue(editor.buffer.tag_ranges("keyword"))
                     editor.buffer.replace("1.0", "end-1c", "const int pin = 8;")
+                    editor.files.focus_force()
+                    root.update()
+                    editor.files.event_generate("<Command-s>")
+                    self.assertEqual(other.read_text(encoding="utf-8"), "const int pin = 8;")
+                    size = editor.font_size
+                    editor.files.event_generate("<Command-equal>")
+                    self.assertEqual(editor.font_size, size + 1)
+                    editor.files.event_generate("<Command-minus>")
+                    self.assertEqual(editor.font_size, size)
                     editor.files.selection_set(next(
                         item for item, path in editor.file_paths.items() if path == sketch
                     ))

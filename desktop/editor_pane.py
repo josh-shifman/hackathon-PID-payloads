@@ -174,6 +174,7 @@ class EditorPane(ttk.Frame):
         self.busy = False
         self.buffer = self.open_file = None
         self.dirty = False
+        self.shortcuts = {}
         self.events = queue.Queue()
         header = ttk.Frame(self)
         header.pack(fill="x", padx=4, pady=(4, 6))
@@ -261,11 +262,16 @@ class EditorPane(ttk.Frame):
             )
             horizontal.pack(fill="x")
             self.buffer.configure(xscrollcommand=horizontal.set)
-            self.buffer.bind("<Command-s>", self.save_shortcut)
-            for shortcut, delta in (
-                ("<Command-equal>", 1), ("<Command-plus>", 1), ("<Command-minus>", -1)
+            root = self.winfo_toplevel()
+            for shortcut, action in (
+                ("<Command-s>", self.save_sketch),
+                ("<Command-equal>", lambda: self.zoom(1)),
+                ("<Command-plus>", lambda: self.zoom(1)),
+                ("<Command-minus>", lambda: self.zoom(-1)),
             ):
-                self.buffer.bind(shortcut, lambda _event, delta=delta: self.zoom(delta))
+                self.shortcuts[shortcut] = root.bind(
+                    shortcut, lambda _event, action=action: self.ide_shortcut(action), add="+"
+                )
             for token, color in TOKEN_COLORS.items():
                 self.buffer.tag_configure(token, foreground=color)
             self.buffer.tag_raise("sel")
@@ -283,10 +289,14 @@ class EditorPane(ttk.Frame):
         return "break"
 
     def destroyed(self, event):
-        # Stop the polling timer when the pane goes away (e.g. the project is closed).
-        if event.widget is self and self.poll_job:
+        if event.widget is not self:
+            return
+        if self.poll_job:
             self.after_cancel(self.poll_job)
             self.poll_job = None
+        root = self.winfo_toplevel()
+        for shortcut, binding in self.shortcuts.items():
+            root.unbind(shortcut, binding)
 
     def refresh(self):
         board = self.library.store.picks().get("board")
@@ -439,9 +449,11 @@ class EditorPane(ttk.Frame):
         self.note.set(f"Saved {self.open_file.name}")
         return True
 
-    def save_shortcut(self, _event):
-        self.save_sketch()
-        return "break"
+    def ide_shortcut(self, action):
+        if self.master.select() == str(self):
+            action()
+            return "break"
+        return None
 
     def open_external(self):
         """Open the sketch in a separate VS Code window on Linux."""
