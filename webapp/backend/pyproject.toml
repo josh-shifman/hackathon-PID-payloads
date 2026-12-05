@@ -1,0 +1,23 @@
+[project]
+name = "component-registry"
+version = "0.1.0"
+description = "Component registry API: stores simulation components and checks them in MuJoCo"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlmodel>=0.0.22",
+    "mujoco>=3.3",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+# This app has its own environment (webapp/backend/.venv) so its dependencies
+# never clash with the emulator, simulation or telemetry code elsewhere in the repo.
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
