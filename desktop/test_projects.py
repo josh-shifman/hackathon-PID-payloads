@@ -83,7 +83,7 @@ class ShellTests(unittest.TestCase):
                 self.assertEqual(root.title(), "Actuate  /  First")
                 self.assertEqual(
                     [lib.tabs.tab(t, "text") for t in lib.tabs.tabs()],
-                    ["Workflow", "Simulation", "Component library", "IDE", "Alloy Run Review"],
+                    ["Workflow", "Component library", "Simulation", "IDE", "Alloy Run Review"],
                 )
                 self.assertEqual(lib.tabs.select(), str(lib.workflow))
                 from types import SimpleNamespace

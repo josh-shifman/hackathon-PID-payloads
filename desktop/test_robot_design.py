@@ -178,7 +178,7 @@ class RobotDesignTest(unittest.TestCase):
                 p.startup(None)
                 self.assertEqual(
                     [ui.tabs.tab(t, "text") for t in ui.tabs.tabs()],
-                    ["Simulation", "Component library", "IDE", "Alloy Run Review"],
+                    ["Component library", "Simulation", "IDE", "Alloy Run Review"],
                 )
                 base_sensors = p.model.nsensor
                 self.assertFalse(p.mounts)

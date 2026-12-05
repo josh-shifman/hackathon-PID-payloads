@@ -331,7 +331,7 @@ class CataloguePanel(tk.Frame):
             ttk.Button(actions, text=(part.get("reference") or "Reference") + " ↗",
                        command=lambda: webbrowser.open(part["source"])).pack(side="left")
 
-        if self.use_model and part["id"] not in self.local_ids:
+        if (self.use_model or self.save_part) and part["id"] not in self.local_ids:
             text(
                 page, (
                     "Save this part to your project for planning and purchasing. A simulation adapter is unavailable."

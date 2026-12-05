@@ -113,9 +113,9 @@ class Library:
         self.tabs = ttk.Notebook(main)
         self.tabs.pack(fill="both", expand=True)
         self.simulation = SimulationPanel(self.tabs, self)
-        self.tabs.add(self.simulation, text="Simulation")
         self.library = frame(self.tabs, BG)
         self.tabs.add(self.library, text="Component library")
+        self.tabs.add(self.simulation, text="Simulation")
         self.rail = frame(self.library, PANEL, width=280, padx=16, pady=18)
         self.rail.pack(side="left", fill="y", padx=(0, 10))
         self.rail.pack_propagate(False)
@@ -139,6 +139,8 @@ class Library:
             self.workflow = WorkflowPanel(self.tabs, self)
             self.tabs.insert(0, self.workflow, text="Workflow")
             self.tabs.select(self.workflow)
+        else:
+            self.tabs.select(self.simulation)
         bottom = frame(root, BG, padx=20, pady=5)
         bottom.pack(fill="x")
         label(bottom, "", 9, MUTED, textvariable=self.status).pack(anchor="w")
@@ -170,11 +172,13 @@ class Library:
         query = self.search.get().strip().casefold()
         found = False
         picks = self.store.picks()
+        cart = self.store.cart()
         for key, component in PARTS.items():
             title = component["name"] + "\n" + KINDS[component["kind"]]
             if query in title.casefold():
                 self.catalog_row(
-                    title + ("\nIn assembly" if self.is_in_assembly(key, picks) else ""),
+                    title + ("\nIn assembly" if self.is_in_assembly(key, picks) else "")
+                    + ("\nIn cart" if cart.get(key) is False else ""),
                     self.inspected_actuator is None
                     and self.inspected_catalogue_part is None and key == self.part_id,
                     lambda key=key: self.inspect(key),
@@ -203,7 +207,8 @@ class Library:
             )
             for key, bundle in saved:
                 self.catalog_row(
-                    bundle["name"], key == self.inspected_catalogue_part,
+                    bundle["name"] + ("\nIn cart" if cart.get(key) is True else ""),
+                    key == self.inspected_catalogue_part,
                     lambda key=key: self.inspect_catalogue_part(key),
                 )
         if not found and not actuators and not saved:
@@ -288,17 +293,10 @@ class Library:
             )
         actions = frame(self.detail)
         actions.pack(fill="x", pady=(14, 4))
-        if part_id in CATALOG and bundle.get("model_file") and bundle.get("model_content"):
-            def add_saved():
-                try:
-                    self.use_catalogue_model(part_id, bundle["model_file"], bundle["model_content"])
-                except (OSError, sqlite3.Error, ValueError) as err:
-                    messagebox.showerror("Couldn't add this part", str(err), parent=self.root)
-
-            button(actions, "Add to simulation", add_saved, True).pack(side="left", padx=(0, 8))
-        else:
+        self.cart_button(actions, part_id, from_catalogue=True).pack(side="left", padx=(0, 8))
+        if not self.simulation_available(part_id, from_catalogue=True):
             label(
-                self.detail, "Saved for this project. A desktop simulation adapter is unavailable.",
+                self.detail, "Available for planning and purchasing. Simulation is unavailable for this part.",
                 10, MUTED, wraplength=460,
             ).pack(anchor="w", pady=(4, 0))
         button(
@@ -318,7 +316,8 @@ class Library:
             self.show_library(part_id)
 
         self.catalogue = CataloguePanel(
-            self.tabs, local_ids=PARTS, open_local=open_local, use_model=self.use_catalogue_model,
+            self.tabs, local_ids=PARTS, open_local=open_local,
+            use_model=self.use_catalogue_model if not self.project else None,
             save_part=self.save_catalogue_part if self.project else None,
         )
         self.tabs.add(self.catalogue, text="Shared catalogue")
@@ -346,6 +345,71 @@ class Library:
         self.add()
         self.status.set(f"Added {PARTS[key]['name']} from the shared catalogue")
 
+    def cart_button(self, parent, part_id, from_catalogue=False):
+        in_cart = self.store.cart().get(part_id) is from_catalogue
+        return button(
+            parent, "Remove from cart" if in_cart else "Add to cart",
+            lambda: self.change_cart(part_id, from_catalogue, remove=in_cart),
+            not in_cart,
+        )
+
+    def change_cart(self, part_id, from_catalogue, *, remove):
+        if remove:
+            self.store.remove_cart_part(part_id)
+        else:
+            self.store.save_cart_part(part_id, from_catalogue)
+        name = (self.saved_parts[part_id][1] if from_catalogue else PARTS[part_id])["name"]
+        self.status.set(f"{'Removed from cart' if remove else 'Added to cart'} · {name}")
+        self.refresh()
+
+    def simulation_available(self, part_id, from_catalogue):
+        if not from_catalogue:
+            return part_id in PARTS
+        _, bundle = self.saved_parts[part_id]
+        return part_id in CATALOG and bool(bundle.get("model_file") and bundle.get("model_content"))
+
+    def refresh_cart(self):
+        panel = self.simulation.cart_items
+        self.clear(panel)
+        picks = self.store.picks()
+        cart = self.store.cart()
+        if not cart:
+            label(panel, "Choose parts in Component library.", 10, MUTED, wraplength=225).pack(
+                anchor="w", pady=(0, 5)
+            )
+            return
+        for part_id, from_catalogue in cart.items():
+            component = (
+                self.saved_parts.get(part_id, (None, None))[1]
+                if from_catalogue else PARTS.get(part_id)
+            )
+            if component is None:
+                continue
+            row = frame(panel)
+            row.pack(fill="x", pady=(2, 7))
+            wrap_to_width(label(row, component["name"], 10, bold=True)).pack(fill="x")
+            if not self.simulation_available(part_id, from_catalogue):
+                label(row, "Simulation unavailable", 9, MUTED).pack(anchor="w")
+                continue
+            attached = self.is_in_assembly(part_id, picks)
+            button(
+                row, "Configure" if attached else "Add to simulation",
+                lambda part_id=part_id, from_catalogue=from_catalogue, attached=attached:
+                    self.add_cart_part(part_id, from_catalogue, attached),
+            ).pack(anchor="w", pady=(2, 0))
+
+    def add_cart_part(self, part_id, from_catalogue, attached):
+        self.inspected_actuator = self.inspected_catalogue_part = None
+        self.part_id = part_id
+        try:
+            if from_catalogue and not attached:
+                _, bundle = self.saved_parts[part_id]
+                self.use_catalogue_model(part_id, bundle["model_file"], bundle["model_content"])
+            else:
+                self.add()
+        except (ValueError, OSError, sqlite3.Error) as err:
+            self.simulation.info.set(f"Couldn't add this part: {err}")
+
     def is_in_assembly(self, part_id, picks):
         kind = PARTS[part_id]["kind"]
         if kind == "camera":
@@ -357,6 +421,7 @@ class Library:
 
     def refresh(self):
         self.editor.refresh()
+        self.refresh_cart()
         if self.inspected_actuator is not None and not any(
             key == self.inspected_actuator for key, _ in self.robot_actuators()
         ):
@@ -379,13 +444,9 @@ class Library:
         actions = frame(head)
         actions.pack(side="right")
         attached = self.included()
-        button(
-            actions,
-            "Configure in simulation" if attached else "Add to simulation",
-            self.add,
-            True,
-        ).pack(fill="x")
+        self.cart_button(actions, self.part_id).pack(fill="x")
         if attached:
+            button(actions, "Configure in simulation", self.add).pack(fill="x", pady=(4, 0))
             button(actions, "Remove from assembly", self.remove).pack(fill="x", pady=(4, 0))
         label(self.detail, c["description"], 11, MUTED, wraplength=610).pack(
             anchor="w", pady=(0, 15)

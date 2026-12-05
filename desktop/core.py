@@ -132,10 +132,31 @@ class Workspace:
                 CREATE TABLE IF NOT EXISTS files(part TEXT, role TEXT, name TEXT, body BLOB,
                                                  PRIMARY KEY(part, role));
                 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+                CREATE TABLE IF NOT EXISTS shopping_cart(
+                    part_id TEXT PRIMARY KEY, from_catalogue INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS catalogue_parts(
                     id TEXT PRIMARY KEY, catalogue_url TEXT NOT NULL, bundle TEXT NOT NULL
                 );
             """)
+
+    def cart(self):
+        return {
+            row["part_id"]: bool(row["from_catalogue"])
+            for row in self.db.execute("SELECT * FROM shopping_cart ORDER BY rowid")
+        }
+
+    def save_cart_part(self, part_id, from_catalogue=False):
+        with self.db:
+            self.db.execute(
+                """INSERT INTO shopping_cart (part_id, from_catalogue) VALUES (?, ?)
+                   ON CONFLICT(part_id) DO UPDATE SET from_catalogue = excluded.from_catalogue""",
+                (part_id, from_catalogue),
+            )
+
+    def remove_cart_part(self, part_id):
+        with self.db:
+            self.db.execute("DELETE FROM shopping_cart WHERE part_id = ?", (part_id,))
 
     def save_catalogue_part(self, part_id, catalogue_url, bundle):
         if (

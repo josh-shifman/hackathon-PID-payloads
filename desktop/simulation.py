@@ -141,7 +141,10 @@ class SimulationPanel(ttk.Frame):
         wrap_to_width(label(q, "", 10, MUTED, textvariable=self.summary)).pack(
             fill="x", pady=(3, 8)
         )
-        button(q, "+  Add component", app.show_library).pack(fill="x")
+        wrap_to_width(label(q, "Shopping cart", 13, bold=True)).pack(fill="x", pady=(8, 4))
+        self.cart_items = frame(q)
+        self.cart_items.pack(fill="x")
+        button(q, "Choose components…", app.show_library).pack(fill="x")
         self.mode = tk.StringVar(value="Sensor mount")
         mode = ttk.Combobox(
             q,

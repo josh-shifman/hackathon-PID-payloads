@@ -41,7 +41,7 @@ Keep these together when moving or backing up a catalogue. To reuse the same cat
 
 ## Save a catalogue part to a desktop project
 
-Start Actuate and open the destination project. On any part page, click **Add to Component library**. The page confirms the save and names the project. If no project is open, choose one from the Projects screen and try again. The desktop saves the bundle under **Component library → Saved from catalogue**. From there, compatible parts can be added to Simulation and all saved parts link back to the live vendor listings.
+Start Actuate and open the destination project. On any part page, click **Add to Component library**. The page confirms the save and names the project. If no project is open, choose one from the Projects screen and try again. The desktop saves the bundle under **Component library → Saved from catalogue**. From there, add parts to the project shopping cart or open the live vendor listing. The Simulation tab lets you attach compatible items from the cart.
 
 ## What you can do on the website
 

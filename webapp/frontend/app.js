@@ -157,8 +157,8 @@ function homePage(scrollTo) {
         h("p", { class: "sub" }, "Build and test a robot project in the Actuate desktop app."),
         h("ol", { class: "steps" }, [
           ["Import robot CAD", "Open a project and import an MJCF or URDF model, or start with a single STL or OBJ mesh."],
-          ["Choose components", "Compare parts and vendor prices, then use Add to Component library on a part page. Open the destination project in Actuate first."],
-          ["Place components and assign pins", "Add supported parts to Simulation, mount them on the robot, and set the controller pins."],
+          ["Choose components", "Compare parts and vendor prices, then use Add to Component library on a part page. In Actuate, put the parts you need in the project cart."],
+          ["Place components and assign pins", "Open Simulation, add supported components from the cart, then mount them and set the controller pins."],
           ["Write firmware", "Open the IDE, choose your sketch, and edit and save the code for a supported microcontroller."],
           ["Run Simulation", "Run in Simulation and check how the robot responds to your firmware."],
         ].map(([title, detail]) => h("li", { class: "step" }, h("h3", {}, title), h("p", {}, detail)))))),

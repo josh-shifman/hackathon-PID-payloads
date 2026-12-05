@@ -44,11 +44,16 @@ class WorkspaceTests(unittest.TestCase):
         self.db.save_catalogue_part("wheel-65mm", "http://localhost:8000", bundle)
         with self.assertRaises(ValueError):
             self.db.save_catalogue_part("wheel-65mm", "http://localhost:8000", {})
+        self.db.save_cart_part("wheel-65mm", from_catalogue=True)
+        self.db.save_cart_part("uno-r3")
+        self.db.remove_cart_part("uno-r3")
         reopened = Workspace(self.folder / "catalog.sqlite")
         self.addCleanup(reopened.db.close)
         self.assertEqual(reopened.catalogue_parts()["wheel-65mm"], ("http://localhost:8000", bundle))
         self.assertEqual(another_project.catalogue_parts(), {})
         self.assertEqual(reopened.picks(), {})
+        self.assertEqual(reopened.cart(), {"wheel-65mm": True})
+        self.assertEqual(another_project.cart(), {})
 
     def test_export_and_reopen(self):
         self.prepare()
@@ -198,18 +203,25 @@ class DesktopTests(unittest.TestCase):
                 ui = Library(root, store)
                 for part in ("uno-r3", "hc-sr04"):
                     ui.show_library(part)
-                    next(b for b in buttons(ui.detail) if b["text"] == "Add to simulation").invoke()
+                    next(b for b in buttons(ui.detail) if b["text"] == "Add to cart").invoke()
+                    self.assertEqual(ui.tabs.select(), str(ui.library))
+                self.assertEqual(store.picks(), {})
+                self.assertEqual(set(store.cart()), {"uno-r3", "hc-sr04"})
+                ui.tabs.select(ui.simulation)
+                for part in ("uno-r3", "hc-sr04"):
+                    next(b for b in buttons(ui.simulation.cart_items) if b["text"] == "Add to simulation").invoke()
+                    self.assertIn(part, store.picks().values())
                 rows = ui.simulation.summary.get().splitlines()
                 self.assertEqual(len(rows), 2)
                 self.assertTrue(any("Arduino Uno R3" in row for row in rows))
                 ui.show_library("hc-sr04")
                 configure = next(b for b in buttons(ui.detail) if b["text"] == "Configure in simulation")
                 self.assertEqual([b["text"] for b in configure.master.pack_slaves()],
-                                 ["Configure in simulation", "Remove from assembly"])
-                configure.master.pack_slaves()[1].invoke()
+                                 ["Remove from cart", "Configure in simulation", "Remove from assembly"])
+                next(b for b in configure.master.pack_slaves() if b["text"] == "Remove from assembly").invoke()
                 self.assertNotIn("HC-SR04", ui.simulation.summary.get())
                 self.assertIn("Arduino Uno R3", ui.simulation.summary.get())
-                self.assertIn("Add to simulation", [b["text"] for b in buttons(ui.detail)])
+                self.assertIn("Remove from cart", [b["text"] for b in buttons(ui.detail)])
             finally:
                 root.destroy()
                 store.db.close()
@@ -231,7 +243,7 @@ class DesktopTests(unittest.TestCase):
                 ui.inspect("hc-sr04")
                 ui.toggle_selection()
                 ui.export()
-                self.assertEqual(ui.tabs.index("current"), 1)
+                self.assertEqual(ui.tabs.select(), str(ui.library))
                 self.assertEqual(ui.part_id, "uno-r3")
                 firmware = path / "upload.hex"
                 firmware.write_bytes(FIXTURE)

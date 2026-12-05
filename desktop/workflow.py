@@ -24,10 +24,10 @@ class WorkflowPanel(tk.Frame):
         style.map("Workflow.TButton", foreground=[("active", ACCENT)])
         for title, detail, action in (
             ("1. Import robot CAD", "Choose a robot model or mesh.", self.browse),
-            ("2. Choose components", "Add the parts your robot needs.", app.show_library),
+            ("2. Choose components", "Add the parts your robot needs to the shopping cart.", app.show_library),
             (
                 "3. Place components and assign pins",
-                "Mount parts on the robot and set pins in Controller wiring.",
+                "Add cart items to Simulation, mount them, and set controller pins.",
                 self.show_simulation,
             ),
             (
