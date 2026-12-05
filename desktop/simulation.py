@@ -17,7 +17,7 @@ from bridge import RobotBridge, read_project
 from core import CATALOG, ROOT
 from robot_document import SAMPLE, SAMPLE_KEY, RobotDocument
 from runtime.run_sim import UnoRuntime, move_target
-from theme import ACCENT, BG, LINE, MUTED, button, frame, label, scroll_panel
+from theme import ACCENT, BG, LINE, MUTED, button, frame, label, scroll_panel, wrap_to_width
 
 
 ROBOT_FILE_TYPES = (".xml", ".urdf", ".stl", ".obj")
@@ -62,6 +62,18 @@ class SimulationPanel(ttk.Frame):
         heads.pack(fill="x", pady=(0, 8))
         label(heads, "", 18, bold=True, textvariable=self.title).pack(side="left")
         button(heads, "Import robot…", self.choose_xml, True).pack(side="right")
+        firmware_bar = frame(self.host)
+        firmware_bar.pack(fill="x", pady=(0, 6))
+        self.firmware_status = tk.StringVar()
+        self.firmware_action = button(firmware_bar, "", self.run_on_robot)
+        self.firmware_action.pack(side="right", padx=5, pady=4)
+        self.firmware_label = wrap_to_width(label(
+            firmware_bar, "", 10, ACCENT, bold=True, textvariable=self.firmware_status
+        ))
+        self.firmware_label.pack(
+            side="left", fill="x", expand=True, padx=8
+        )
+        self.active_firmware = None
         self.canvas_shell = frame(self.host, "#151a1c")
         self.canvas_shell.pack(fill="both", expand=True)
         self.screen = tk.Label(
@@ -105,17 +117,15 @@ class SimulationPanel(ttk.Frame):
         label(self.host, "", 10, ACCENT, textvariable=self.stats).pack(
             anchor="w", pady=(6, 0)
         )
-        label(self.host, "", 9, MUTED, textvariable=self.info, wraplength=650).pack(
-            anchor="w"
-        )
+        wrap_to_width(label(self.host, "", 9, MUTED, textvariable=self.info)).pack(fill="x")
         self.inspector, self.inside = scroll_panel(self)
         self.inspector.configure(width=306)
-        self.inspector.pack(side="right", fill="y")
+        self.inspector.pack(side="right", fill="y", before=self.host)
         self.inspector.pack_propagate(False)
         q = self.inside
-        label(q, "Assembly", 17, bold=True).pack(anchor="w")
-        label(q, "", 10, MUTED, textvariable=self.summary, wraplength=252).pack(
-            anchor="w", pady=(3, 8)
+        wrap_to_width(label(q, "Attached components", 15, bold=True)).pack(fill="x")
+        wrap_to_width(label(q, "", 10, MUTED, textvariable=self.summary)).pack(
+            fill="x", pady=(3, 8)
         )
         button(q, "+  Add component", app.show_library).pack(fill="x")
         self.mode = tk.StringVar(value="Sensor mount")
@@ -182,7 +192,6 @@ class SimulationPanel(ttk.Frame):
         self.actions = frame(q)
         self.actions.pack(fill="x", pady=(14, 0))
         frame(self.actions, LINE, height=1).pack(fill="x", pady=(0, 10))
-        button(self.actions, "Run firmware", self.run_on_robot, True).pack(fill="x")
         self.target_row = frame(self.actions)
         self.target_add = button(self.actions, "Add range test target", self.add_target)
         self.targets = []
@@ -242,11 +251,13 @@ class SimulationPanel(ttk.Frame):
             if part_id in CATALOG:
                 name = CATALOG[part_id]["name"]
                 if kind == "sensor" and self.doc and kind not in self.mounts:
-                    name += " (choose mount)"
+                    name += " (awaiting mount)"
+                elif kind in self.mounts:
+                    name += f"  ·  {self.mounts[kind]['body']}"
                 names.append(name)
         if "camera" in self.mounts:
-            names.append("Inspection camera")
-        self.summary.set("  ·  ".join(names) or "No components attached")
+            names.append(f"Inspection camera  ·  {self.mounts['camera']['body']}")
+        self.summary.set("\n".join(f"•  {name}" for name in names) or "No components attached")
 
     def choose_xml(self):
         name = ask_robot_file(self)
@@ -521,6 +532,37 @@ class SimulationPanel(ttk.Frame):
         if self.save_bindings():
             self.load(None, firmware=True)
 
+    def update_firmware_controls(self):
+        board = self.store.picks().get("board")
+        attached = self.store.asset(board, "firmware") if board else None
+        def choose():
+            if board:
+                self.app.attach("firmware", board)
+            else:
+                self.app.show_library("uno-r3")
+
+        if self.native:
+            status = "Firmware in native viewer" if self.runtime else "Physics only in native viewer"
+            self.firmware_action.pack_forget()
+            self.firmware_status.set(status)
+            return
+        elif self.runtime:
+            status = "Firmware running" if self.playing else "Firmware paused"
+            if attached and attached[1] != self.active_firmware:
+                status += " · New build ready"
+                action, command = "Run new firmware", self.run_on_robot
+            else:
+                action, command = "Change firmware…", choose
+        elif attached:
+            status, action, command = "Firmware ready", "Start firmware", self.run_on_robot
+        else:
+            status, action, command = "No firmware attached", "Choose firmware…", choose
+        if self.model is not None and not self.runtime:
+            status = "Physics only · " + status
+        self.firmware_action.pack(side="right", padx=5, pady=4, before=self.firmware_label)
+        self.firmware_status.set(status)
+        self.firmware_action.configure(text=action, command=command)
+
     def run_on_robot(self):
         if not self.app.ready():
             return
@@ -594,6 +636,7 @@ class SimulationPanel(ttk.Frame):
             self.native_host.destroy()
             self.info.set(f"Could not open MuJoCo controls: {err}")
             return
+        self.update_firmware_controls()
         self.native_button.configure(text="Return to editor")
         self.inspector.pack_forget()
         for btn in self.editor_buttons:
@@ -640,8 +683,9 @@ class SimulationPanel(ttk.Frame):
         self.native_folder.cleanup()
         self.native_folder = None
         self.native_host.destroy()
+        self.update_firmware_controls()
         self.native_button.configure(text="MuJoCo controls")
-        self.inspector.pack(side="right", fill="y")
+        self.inspector.pack(side="right", fill="y", before=self.host)
         for btn in self.editor_buttons:
             btn.state(["!disabled"])
         if self.model.nu and not self.runtime:
@@ -773,7 +817,9 @@ class SimulationPanel(ttk.Frame):
         self.info.set(
             f"{title} · {'Uno firmware' if firmware else 'Physics only'} · Drag to orbit, scroll to zoom."
         )
+        self.active_firmware = assets["board", "firmware"] if firmware else None
         self.playing = firmware
+        self.update_firmware_controls()
         self.play.configure(text="Pause" if firmware else "Play")
         self.last_tick = time.monotonic()
         self.remainder = 0
@@ -824,6 +870,7 @@ class SimulationPanel(ttk.Frame):
                 tk.TclError,
             ) as err:
                 self.playing = False
+                self.update_firmware_controls()
                 self.play.configure(text="Play")
                 self.info.set(f"Simulation paused: {err}")
         self.timer = self.after(
@@ -842,6 +889,7 @@ class SimulationPanel(ttk.Frame):
 
     def toggle(self):
         self.playing = not self.playing
+        self.update_firmware_controls()
         self.last_tick = time.monotonic()
         self.play.configure(text="Pause" if self.playing else "Play")
 

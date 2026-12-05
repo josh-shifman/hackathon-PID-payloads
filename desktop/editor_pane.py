@@ -3,6 +3,8 @@
 from contextlib import closing
 import ctypes
 from ctypes import wintypes
+import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,7 +23,7 @@ from tkinter import messagebox, ttk
 import zipfile
 
 from core import CATALOG, ROOT, Workspace
-from theme import ACCENT, FIELD, LINE, PANEL, TEXT
+from theme import ACCENT, FIELD, LINE, PANEL, TEXT, wrap_to_width
 
 
 SOURCE_SUFFIXES = {".ino", ".c", ".cpp", ".h", ".hpp"}
@@ -56,16 +58,67 @@ def code_executable():
     raise ValueError("Install VS Code for Windows, then reopen the editor.")
 
 
+def reserve_code_profile(sketch):
+    """Keep trust decisions for this sketch folder and isolate simultaneous IDEs."""
+    import msvcrt
+
+    folder = os.path.normcase(str(sketch.parent.resolve()))
+    key = hashlib.sha256(folder.encode("utf-8")).hexdigest()[:20]
+    root = Path(os.environ["LOCALAPPDATA"]) / "PID Payloads" / "vscode" / key
+    root.mkdir(parents=True, exist_ok=True)
+    slot = 0
+    while True:
+        lease = (root / f"{slot}.lock").open("a+b")
+        try:
+            lease.seek(0)
+            msvcrt.locking(lease.fileno(), msvcrt.LK_NBLCK, 1)
+            return root / str(slot), lease
+        except OSError as err:
+            lease.close()
+            if err.errno != errno.EACCES:
+                raise
+            slot += 1
+
+
+def start_code(exe, profile, *args):
+    env = os.environ.copy()
+    env.pop("ELECTRON_RUN_AS_NODE", None)
+    return subprocess.Popen([str(exe), "--user-data-dir", str(profile), *args], env=env)
+
+
+def is_docked(hwnd, host):
+    api = ctypes.windll.user32
+    api.GetParent.restype = wintypes.HWND
+    return api.IsWindow(hwnd) and api.GetParent(hwnd) == host.winfo_id()
+
+
+def focus_code(hwnd, host):
+    if not host.winfo_viewable() or not is_docked(hwnd, host):
+        return
+    api = ctypes.windll.user32
+    api.GetAncestor.restype = api.GetForegroundWindow.restype = wintypes.HWND
+    root = api.GetAncestor(wintypes.HWND(host.winfo_id()), 2)  # GA_ROOT
+    if api.GetForegroundWindow() not in (root, hwnd.value):
+        return
+    # Re-resolve the Chromium input window each time. A workbench reload
+    # can replace the renderer while retaining the same outer window.
+    api.FindWindowExW.restype = wintypes.HWND
+    renderer = api.FindWindowExW(hwnd, None, "Chrome_RenderWidgetHostHWND", None)
+    api.SetFocus(wintypes.HWND(renderer) if renderer else hwnd)
+
+
 def embed_window(pid, host):
     api = ctypes.WinDLL("user32", use_last_error=True)
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    api.GetWindow.restype = wintypes.HWND
     matches = []
 
     @callback
     def inspect(hwnd, unused):
         owner = wintypes.DWORD()
         api.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(owner))
-        if owner.value == pid and api.IsWindowVisible(wintypes.HWND(hwnd)):
+        if (owner.value == pid and api.IsWindowVisible(wintypes.HWND(hwnd))
+                and not api.GetWindow(wintypes.HWND(hwnd), 4)):  # GW_OWNER: skip owned dialogs
             name = ctypes.create_unicode_buffer(128)
             api.GetClassNameW(wintypes.HWND(hwnd), name, len(name))
             if name.value == "Chrome_WidgetWin_1":
@@ -171,6 +224,7 @@ class EditorPane(ttk.Frame):
         self.library = library
         self.attempted = False
         self.board = self.process = self.hwnd = self.sketch = None
+        self.code_profile = None
         self.busy = False
         self.buffer = self.open_file = None
         self.dirty = False
@@ -180,16 +234,18 @@ class EditorPane(ttk.Frame):
         header.pack(fill="x", padx=4, pady=(4, 6))
         controls = ttk.Frame(header)
         controls.pack(side="right", padx=(8, 0))
-        self.run = ttk.Button(controls, text="Run in MuJoCo", style="Primary.TButton", command=self.test)
+        self.run = ttk.Button(controls, text="Run in Simulation", style="Primary.TButton", command=self.test)
         self.run.pack(side="left")
-        self.open = ttk.Button(controls, text="Open VS Code", command=self.launch)
+        self.open = ttk.Button(controls, text="Open VS Code", command=self.open_sketch)
         ttk.Label(header, text="Target microcontroller").pack(anchor="w")
         self.target = ttk.Label(header, font=("Segoe UI", 15, "bold"))
         self.target.pack(anchor="w")
         self.details = ttk.Label(header)
         self.details.pack(anchor="w")
         self.note = tk.StringVar()
-        ttk.Label(self, textvariable=self.note).pack(side="bottom", anchor="w", padx=4, pady=(4, 0))
+        wrap_to_width(ttk.Label(self, textvariable=self.note)).pack(
+            side="bottom", fill="x", padx=4, pady=(4, 0)
+        )
         self.host = tk.Frame(self, bg="#1e1e1e")
         self.host.pack(fill="both", expand=True)
         if sys.platform == "darwin":
@@ -320,30 +376,48 @@ class EditorPane(ttk.Frame):
         self.target.configure(text=CATALOG[board]["name"] if board else "No microcontroller selected")
         self.details.configure(text=CATALOG[board]["specs"]["Processor"] if board else
                                "Choose a board in the library and add it to your assembly.")
-        if self.buffer is not None or self.process or not board:
+        if self.buffer is not None or not board:
             self.open.pack_forget()
         else:
+            self.open.configure(text="Return to sketch" if self.process else "Open VS Code")
             self.open.pack(side="left", before=self.run, padx=(0, 8))
         if self.buffer is not None:
             self.refresh_files()
         if board and self.winfo_ismapped() and not self.attempted:
             self.after_idle(self.activate)
-        self.run.configure(state="normal" if board and not self.busy else "disabled")
+        self.run.configure(text="Building…" if self.busy and self.library.project else "Run in Simulation",
+                           state="normal" if board and not self.busy else "disabled")
 
     def activate(self):
         if not self.winfo_ismapped():
             return
         if self.board and not self.attempted:
             self.launch()
+        elif self.hwnd:
+            focus_code(self.hwnd, self.host)
         elif self.buffer is not None:
             self.refresh_files()
 
     def close(self):
-        if self.hwnd:
+        if self.hwnd and is_docked(self.hwnd, self.host):
             ctypes.windll.user32.PostMessageW(self.hwnd, 0x0010, 0, 0)
         elif self.process and self.process.poll() is None:
             self.process.terminate()
         self.process = self.hwnd = None
+
+    def open_sketch(self):
+        if not self.process:
+            self.launch()
+            return
+        # Trust management is a separate VS Code tab. Select the existing
+        # document through Code so dirty text and the undo stack survive.
+        try:
+            start_code(self.process.args[0], self.code_profile, "--reuse-window", str(self.sketch))
+        except OSError as err:
+            self.note.set(f"Couldn't reopen the sketch: {err}")
+            return
+        if self.hwnd:
+            focus_code(self.hwnd, self.host)
 
     def sketches_root(self):
         project = getattr(self.library, "project", None)
@@ -467,7 +541,7 @@ class EditorPane(ttk.Frame):
         except OSError as err:
             self.note.set(str(err))
         else:
-            self.note.set(f"VS Code opened in its own window. Save, then Run in MuJoCo.  ·  {self.sketch}")
+            self.note.set(f"VS Code opened in its own window. Save, then Run in Simulation.  ·  {self.sketch}")
         self.refresh()
 
     def launch(self):
@@ -487,11 +561,11 @@ class EditorPane(ttk.Frame):
                 return
             exe = code_executable()
             self.prepare_sketch()
-            profile = tempfile.mkdtemp(prefix="pid-vscode-")
-            user = Path(profile) / "User"
-            user.mkdir()
+            profile, lease = reserve_code_profile(self.sketch)
+            user = profile / "User"
             settings = {
                 "workbench.startupEditor": "none",
+                "window.restoreWindows": "none",
                 "workbench.tips.enabled": False,
                 "workbench.colorTheme": "Default Dark Modern",
                 "workbench.activityBar.location": "hidden",
@@ -505,16 +579,24 @@ class EditorPane(ttk.Frame):
                 "window.commandCenter": False,
                 "files.associations": {"*.ino": "cpp"},
             }
-            (user / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
-            self.process = subprocess.Popen([
-                str(exe), "--new-window", "--skip-welcome", "--skip-release-notes",
-                "--disable-gpu", "--user-data-dir", profile, str(self.sketch),
-            ])
+            try:
+                user.mkdir(parents=True, exist_ok=True)
+                settings_path = user / "settings.json"
+                if not settings_path.exists():
+                    settings_path.write_text(json.dumps(settings), encoding="utf-8")
+                self.process = start_code(
+                    exe, profile, "--new-window", "--skip-welcome", "--skip-release-notes",
+                    "--disable-gpu", str(self.sketch.parent), "--goto", f"{self.sketch}:1:1",
+                )
+            except OSError:
+                lease.close()
+                raise
+            self.code_profile = profile
             self.deadline = time.monotonic() + 45
             process = self.process
             def cleanup():
-                process.wait()
-                shutil.rmtree(profile, ignore_errors=True)
+                with lease:
+                    process.wait()
             threading.Thread(target=cleanup, daemon=True).start()
             self.note.set("Starting VS Code…")
         except (OSError, ValueError) as err:
@@ -522,24 +604,29 @@ class EditorPane(ttk.Frame):
         self.refresh()
 
     def resize(self, event):
-        if self.hwnd:
+        if self.hwnd and is_docked(self.hwnd, self.host):
             fit_window(self.hwnd, self.host)
 
     def poll(self):
         if not self.winfo_exists():  # the project was closed
             return
         if self.process and self.process.poll() is not None:
+            self.note.set("VS Code closed. Choose Open VS Code to reopen your sketch.")
             self.process = self.hwnd = None
             self.refresh()
+        if self.hwnd and not is_docked(self.hwnd, self.host):
+            self.hwnd = None
+            self.note.set("Reconnecting to the VS Code window…")
         if self.process and not self.hwnd and os.name == "nt":
             try:
                 self.hwnd = embed_window(self.process.pid, self.host)
-                if not self.hwnd and time.monotonic() >= self.deadline:
-                    self.close()
-                    self.note.set("VS Code did not open in time. Choose Open VS Code to retry.")
-                    self.refresh()
+                if not self.hwnd and self.deadline is not None and time.monotonic() >= self.deadline:
+                    self.deadline = None
+                    self.note.set("Waiting for VS Code. Finish any open dialog, then choose Return to sketch.")
                 if self.hwnd:
-                    self.note.set("Save with Ctrl+S before testing.")
+                    self.deadline = None
+                    focus_code(self.hwnd, self.host)
+                    self.note.set("Ctrl+S saves Robot.ino. After managing Workspace Trust, choose Return to sketch.")
                     self.refresh()
             except OSError as err:
                 self.close()
