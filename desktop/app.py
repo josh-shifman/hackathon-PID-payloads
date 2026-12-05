@@ -259,10 +259,9 @@ class Library:
     def save_catalogue_part(self, part_id, catalogue_url, bundle):
         self.store.save_catalogue_part(part_id, catalogue_url, bundle)
         self.saved_parts[part_id] = (catalogue_url, bundle)
-        self.search.set("")
-        self.inspect_catalogue_part(part_id)
-        self.tabs.select(self.library)
-        self.status.set(f"Saved {bundle['name']} to {self.project.name}")
+        if self.tabs.select() == str(self.library):
+            self.refresh()
+        self.status.set(f"Added to library · {bundle['name']}")
 
     def show_saved_part(self):
         part_id = self.inspected_catalogue_part
@@ -646,36 +645,33 @@ class Shell:
             messagebox.showwarning(
                 "Website import unavailable",
                 f"Actuate couldn't listen on local port {HANDOFF_PORT}. "
-                "If another Actuate window is already running, confirm website imports there.",
+                "If another Actuate window is already running, open the destination project in that window.",
                 parent=self.root,
             )
             return
         self.catalogue_job = self.root.after(250, self.check_catalogue_handoff)
 
     def check_catalogue_handoff(self):
-        if self.library is not None:
-            try:
-                part_id = self.catalogue_handoff.requests.get_nowait()
-            except Empty:
-                pass
-            else:
-                self.confirm_catalogue_import(part_id)
+        try:
+            part_id, result = self.catalogue_handoff.requests.get_nowait()
+        except Empty:
+            pass
+        else:
+            if result.set_running_or_notify_cancel():
+                result.set_result(self.import_website_part(part_id))
         if self.catalogue_handoff is not None:
             self.catalogue_job = self.root.after(250, self.check_catalogue_handoff)
 
-    def confirm_catalogue_import(self, part_id):
+    def import_website_part(self, part_id):
         library = self.library
-        if not messagebox.askyesno(
-            "Add catalogue part",
-            f"Add {part_id} to the open project “{library.project.name}”?",
-            parent=self.root,
-        ):
-            return
+        if library is None:
+            return 409, "Open the destination project in Actuate, then try again."
         try:
             bundle = self.catalogue_client.bundle(part_id)
             library.save_catalogue_part(part_id, self.catalogue_client.base, bundle)
         except (ValueError, OSError, sqlite3.Error, CatalogueError) as err:
-            messagebox.showerror("Couldn't save catalogue part", str(err), parent=self.root)
+            return 400, str(err)
+        return 200, f"Added to library · {library.project.name}"
 
     def show_home(self):
         from home import HomeScreen

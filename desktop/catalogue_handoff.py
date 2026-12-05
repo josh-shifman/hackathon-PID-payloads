@@ -1,10 +1,12 @@
-"""Receive browser catalogue requests on loopback. The desktop confirms all imports."""
+"""Handle catalogue saves from the configured website over loopback."""
 
+from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 from queue import Full, Queue
 import re
 from threading import Thread
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 HANDOFF_PORT = 8769
 PART_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -33,48 +35,64 @@ class CatalogueHandoff:
         self.requests = Queue(maxsize=12)
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(handler):
-                expected_host = f"127.0.0.1:{handler.server.server_port}"
-                if handler.headers.get("Host") != expected_host:
-                    handler.reply(400, "Use the local Actuate link from the catalogue.")
-                    return
-                path = urlsplit(handler.path)
-                if path.path != "/add-part":
-                    handler.reply(404, "Open a catalogue part and select Add to Actuate.")
-                    return
-                fields = parse_qs(path.query)
-                part = fields.get("part", [""])[0]
-                source = fields.get("catalogue", [""])[0]
-                if len(part) > 64 or not PART_ID.fullmatch(part) or not same_catalogue(
-                    source, catalogue_url,
-                ):
-                    handler.reply(
-                        400, "This part link is invalid or comes from a different catalogue. "
-                        "Open the same catalogue in Actuate and try again."
-                    )
-                    return
-                try:
-                    self.requests.put_nowait(part)
-                except Full:
-                    handler.reply(429, "Respond to the pending imports in Actuate and try again.")
-                    return
-                handler.reply(
-                    202, "Switch to Actuate. Open the destination project, then confirm the import there."
+            def allowed(handler):
+                return (
+                    handler.path == "/add-part"
+                    and handler.headers.get("Host") == f"127.0.0.1:{handler.server.server_port}"
+                    and same_catalogue(handler.headers.get("Origin", ""), catalogue_url)
                 )
 
-            def reply(handler, status, message):
-                content = (
-                    "<!doctype html><meta charset=utf-8><title>Add to Actuate</title>"
-                    '<body style="font:18px system-ui;margin:4rem;background:#f5f7f2;color:#182e26">'
-                    "<h1>Add to Actuate</h1><p>" + message + "</p></body>"
-                ).encode("utf-8")
+            def do_OPTIONS(handler):
+                if handler.allowed():
+                    handler.reply(204)
+                else:
+                    handler.reply(403, "Open the same catalogue in Actuate and try again.")
+
+            def do_POST(handler):
+                if not handler.allowed():
+                    handler.reply(403, "Open the same catalogue in Actuate and try again.")
+                    return
+                try:
+                    length = int(handler.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 512 or handler.headers.get_content_type() != "application/json":
+                        raise ValueError
+                    payload = json.loads(handler.rfile.read(length))
+                    part = payload.get("part") if isinstance(payload, dict) else None
+                    if not isinstance(part, str) or len(part) > 64 or not PART_ID.fullmatch(part):
+                        raise ValueError
+                except (UnicodeError, ValueError):
+                    handler.reply(400, "Invalid catalogue part.")
+                    return
+                result = Future()
+                try:
+                    self.requests.put_nowait((part, result))
+                except Full:
+                    handler.reply(429, "Actuate is busy. Try again.")
+                    return
+                try:
+                    status, message = result.result(timeout=30)
+                except TimeoutError:
+                    result.cancel()
+                    handler.reply(504, "Actuate took too long to respond. Check the desktop and try again.")
+                    return
+                handler.reply(status, message)
+
+            def reply(handler, status, message=""):
+                content = b"" if status == 204 else json.dumps({"message": message}).encode()
                 handler.send_response(status)
-                handler.send_header("Content-Type", "text/html; charset=utf-8")
+                if handler.allowed():
+                    handler.send_header("Access-Control-Allow-Origin", handler.headers["Origin"])
+                    handler.send_header("Vary", "Origin")
+                    handler.send_header("Access-Control-Allow-Methods", "POST")
+                    handler.send_header("Access-Control-Allow-Headers", "Content-Type")
+                    if handler.headers.get("Access-Control-Request-Private-Network") == "true":
+                        handler.send_header("Access-Control-Allow-Private-Network", "true")
+                handler.send_header("Content-Type", "application/json")
                 handler.send_header("Content-Length", str(len(content)))
                 handler.send_header("Cache-Control", "no-store")
-                handler.send_header("Referrer-Policy", "no-referrer")
                 handler.end_headers()
-                handler.wfile.write(content)
+                if content:
+                    handler.wfile.write(content)
 
             def log_message(self, *_):
                 pass

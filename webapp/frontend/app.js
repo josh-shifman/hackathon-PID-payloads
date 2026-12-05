@@ -157,7 +157,7 @@ function homePage(scrollTo) {
         h("p", { class: "sub" }, "Build and test a robot project in the Actuate desktop app."),
         h("ol", { class: "steps" }, [
           ["Import robot CAD", "Open a project and import an MJCF or URDF model, or start with a single STL or OBJ mesh."],
-          ["Choose components", "Compare parts and vendor prices, then use Add to Component library on a part page. Confirm the destination project in Actuate."],
+          ["Choose components", "Compare parts and vendor prices, then use Add to Component library on a part page. Open the destination project in Actuate first."],
           ["Place components and assign pins", "Add supported parts to Simulation, mount them on the robot, and set the controller pins."],
           ["Write firmware", "Open the IDE, choose your sketch, and edit and save the code for a supported microcontroller."],
           ["Run Simulation", "Run in Simulation and check how the robot responds to your firmware."],
@@ -285,12 +285,7 @@ async function partPage(id) {
           range && h("span", { class: "range" }, range)),
         part.description && h("p", {}, part.description),
         h("div", { class: "ctas", style: "justify-content:flex-start;margin-top:20px" },
-          h("a", {
-            class: "btn btn-primary",
-            href: `http://127.0.0.1:8769/add-part?${new URLSearchParams({ part: part.id, catalogue: window.location.origin })}`,
-            target: "_blank", rel: "noopener noreferrer",
-            title: "Save this part in the open Actuate project",
-          }, "Add to Component library"),
+          addToLibraryButton(part.id),
           part.model_url && h("a", { class: "btn btn-ghost", href: part.model_url }, "Download MuJoCo model"),
           part.vendors.length > 0 && fetchPicturesButton(part),
           part.model_url && !(part.model_file || "").endsWith(".json") && h("a", { class: "btn btn-ghost", href: `#/inspect/${part.id}` }, "Inspect in 3D"),
@@ -309,6 +304,31 @@ async function partPage(id) {
     reviewsPanel(part),
     isDummy(part) && h("p", { class: "note" }, "This is example data. Specs are typical values and prices are made up.")));
   window.scrollTo(0, 0);
+}
+
+function addToLibraryButton(partId) {
+  const feedback = h("span", { role: "status", class: "muted" });
+  const button = h("button", {
+    class: "btn btn-primary",
+    async onclick() {
+      button.disabled = true;
+      feedback.textContent = "Adding…";
+      try {
+        const response = await fetch("http://127.0.0.1:8769/add-part", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ part: partId }),
+        });
+        const result = await response.json();
+        feedback.textContent = result.message;
+      } catch {
+        feedback.textContent = "Open Actuate and the destination project, then try again.";
+      } finally {
+        button.disabled = false;
+      }
+    },
+  }, "Add to Component library");
+  return h("div", { class: "library-save" }, button, feedback);
 }
 
 function fetchPicturesButton(part) {

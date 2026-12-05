@@ -306,9 +306,10 @@ class CataloguePanel(tk.Frame):
         project_actions = tk.Frame(head, bg=PAPER)
         project_actions.pack(anchor="w", pady=(10, 2))
         if self.save_part:
+            feedback = tk.StringVar(master=project_actions)
             ttk.Button(
                 project_actions, text="Add to Component library", style="Primary.TButton",
-                command=lambda: self.save_in_library(part),
+                command=lambda: self.save_in_library(part, feedback),
             ).pack(side="left", padx=(0, 6))
         can_add = part["id"] in self.local_ids and self.use_model and part.get("model_url")
         if can_add:
@@ -316,6 +317,8 @@ class CataloguePanel(tk.Frame):
                 project_actions, text="Add to simulation",
                 command=lambda: self.use_in_project(part),
             ).pack(side="left", padx=(0, 6))
+        if self.save_part:
+            text(head, "", 10, GREEN, textvariable=feedback).pack(anchor="w")
         actions = tk.Frame(head, bg=PAPER)
         actions.pack(anchor="w", pady=(2, 10))
         if part.get("model_url"):
@@ -425,12 +428,14 @@ class CataloguePanel(tk.Frame):
 
         ttk.Button(form, text="Post review", style="Primary.TButton", command=post).pack(anchor="w")
 
-    def save_in_library(self, part):
+    def save_in_library(self, part, feedback):
         part_id = part["id"]
         try:
             self.save_part(part_id, self.client.base, self.client.bundle(part_id))
         except (CatalogueError, OSError, sqlite3.Error, ValueError) as err:
-            messagebox.showerror("Couldn't save catalogue part", str(err), parent=self)
+            feedback.set(f"Couldn't save catalogue part: {err}")
+        else:
+            feedback.set("Added to library")
 
     def use_in_project(self, part):
         """Fetch the catalogue model and add its supported component to the simulation."""

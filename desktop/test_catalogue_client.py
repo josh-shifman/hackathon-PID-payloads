@@ -6,8 +6,8 @@ import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from queue import Empty
 from urllib.error import HTTPError
-from urllib.parse import urlencode
-from urllib.request import urlopen
+from concurrent.futures import ThreadPoolExecutor
+from urllib.request import Request, urlopen
 
 from catalogue_handoff import CatalogueHandoff
 
@@ -94,20 +94,35 @@ class BrowserHandoffTests(unittest.TestCase):
         endpoint = f"http://127.0.0.1:{handoff.server.server_port}/add-part"
 
         def request(part, catalogue):
-            return urlopen(f"{endpoint}?{urlencode({'part': part, 'catalogue': catalogue})}", timeout=3)
+            return urlopen(Request(
+                endpoint, data=json.dumps({"part": part}).encode(),
+                headers={"Origin": catalogue, "Content-Type": "application/json"},
+            ), timeout=3)
 
-        for part, catalogue in (
-            ("wheel-65mm", "https://other.example"),
-            ("wheel-65mm", "http://localhost:9999"),
-            ("../wheel", "http://localhost:8000"),
+        for part, catalogue, expected in (
+            ("wheel-65mm", "https://other.example", 403),
+            ("wheel-65mm", "http://localhost:9999", 403),
+            ("../wheel", "http://localhost:8000", 400),
         ):
             with self.assertRaises(HTTPError) as response:
                 request(part, catalogue)
-            self.assertEqual(response.exception.code, 400)
+            self.assertEqual(response.exception.code, expected)
             response.exception.close()
         with self.assertRaises(Empty):
             handoff.requests.get_nowait()
 
-        with request("wheel-65mm", "http://127.0.0.1:8000") as response:
-            self.assertEqual(response.status, 202)
-        self.assertEqual(handoff.requests.get_nowait(), "wheel-65mm")
+        with urlopen(Request(
+            endpoint, method="OPTIONS", headers={"Origin": "http://localhost:8000"},
+        ), timeout=3) as response:
+            self.assertEqual(response.status, 204)
+            self.assertEqual(response.headers["Access-Control-Allow-Origin"], "http://localhost:8000")
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(request, "wheel-65mm", "http://127.0.0.1:8000")
+            part, result = handoff.requests.get(timeout=3)
+            self.assertEqual(part, "wheel-65mm")
+            self.assertFalse(pending.done())
+            result.set_result((200, "Added to library · Demo"))
+            with pending.result(timeout=3) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.load(response)["message"], "Added to library · Demo")
