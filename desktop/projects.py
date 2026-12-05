@@ -38,7 +38,7 @@ class Project:
         self.folder = self.file.parent
         data = json.loads(self.file.read_text("utf-8"))
         if data.get("format") != FORMAT:
-            raise ValueError(f"{self.file.name} isn't a PID Payloads project file.")
+            raise ValueError(f"{self.file.name} isn't a Actuate project file.")
         self.name = data.get("name") or self.file.stem
         self.data = data
 
