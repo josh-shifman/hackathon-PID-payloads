@@ -32,6 +32,11 @@ from `desktop/catalog.json` plus **dummy parts** (`backend/app/dummy_parts.py`, 
 prices, labelled "Example data" on the site). Delete the file to reset it.
 
 The website is plain HTML/CSS/JS in `frontend/` (no build step); the backend serves it.
+Pages: home (`#/`), catalogue (`#/parts`), part page (`#/part/<id>`).
+
+The preview images in `frontend/img/` are rendered with MuJoCo. The robot car is
+assembled from the catalogue's own part models. To re-render them:
+`uv run python ../scripts/render_previews.py` (from `webapp/backend`).
 
 ## API (v0)
 
