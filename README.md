@@ -1,6 +1,14 @@
 # Actuate
 
-Actuate is a desktop robot simulation workspace with a shared parts catalogue.
+Built for the **Alloy Physical AI Hackathon**, where Actuate placed in the **top 10**.
+
+## About
+
+Actuate is a desktop workspace for building and testing robots in MuJoCo. Import a robot model, save parts from the shared catalogue, mount and wire supported components, then edit and run Arduino Uno firmware against the simulated robot.
+
+## Purpose
+
+Robot builders often choose and buy components before they can test how the parts, wiring, and firmware will work together. Actuate keeps those decisions in one project. You can compare vendors, build a parts list, and check how supported components respond in simulation before committing to a physical build.
 
 ## Run locally
 
