@@ -4,10 +4,11 @@ import json
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from queue import Empty
+from queue import Empty, Queue
 from urllib.error import HTTPError
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from urllib.request import Request, urlopen
+from unittest.mock import Mock
 
 from catalogue_handoff import CatalogueHandoff
 
@@ -88,6 +89,52 @@ if __name__ == "__main__":
 
 
 class BrowserHandoffTests(unittest.TestCase):
+    def test_website_import_waits_off_thread_and_rejects_a_project_switch(self):
+        from app import Shell
+
+        shell = Shell.__new__(Shell)
+        shell.root = Mock()
+        original = Mock()
+        original.project.name = "Original project"
+        shell.library = original
+        shell.catalogue_import = None
+        shell.catalogue_handoff = Mock(requests=Queue())
+        reply, download = Future(), Future()
+        shell.catalogue_handoff.requests.put(("wheel-65mm", reply))
+        shell.catalogue_client = Mock(base="http://localhost:8000")
+        shell.catalogue_client.fetch_bundle.return_value = download
+
+        shell.check_catalogue_handoff()
+        shell.check_catalogue_handoff()
+        self.assertFalse(reply.done())
+        shell.root.after.assert_called_with(100, shell.check_catalogue_handoff)
+        original.save_catalogue_part.assert_not_called()
+
+        shell.library = Mock()
+        download.set_result({"id": "wheel-65mm"})
+        shell.check_catalogue_handoff()
+        self.assertEqual(reply.result()[0], 409)
+        original.save_catalogue_part.assert_not_called()
+        shell.library.save_catalogue_part.assert_not_called()
+
+    def test_fetch_bundle_does_not_wait_for_the_http_response(self):
+        client = CatalogueClient()
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def slow_bundle(part_id):
+            started.set()
+            if not release.wait(timeout=3):
+                raise TimeoutError("Test did not release the fetch")
+            return {"id": part_id}
+
+        client.bundle = slow_bundle
+        result = client.fetch_bundle("wheel-65mm")
+        self.assertTrue(started.wait(1))
+        self.assertFalse(result.done())
+        release.set()
+        self.assertEqual(result.result(timeout=1), {"id": "wheel-65mm"})
+
     def test_only_matching_catalogue_requests_are_queued(self):
         handoff = CatalogueHandoff("http://localhost:8000", port=0)
         self.addCleanup(handoff.close)

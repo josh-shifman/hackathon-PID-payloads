@@ -70,7 +70,7 @@ The service defaults to `http://localhost:8000`. To use a teammate’s running s
 
 **Save robot scene…** produces a portable ZIP containing `scene.xml` and its referenced assets, including any mounted rangefinder, camera and test target. It works without firmware. Extract the whole archive to open it in stock MuJoCo.
 
-**Export project…** also includes the selected parts, board profile, firmware, manifest, bridge, emulator and runner. Extract the ZIP and double-click **Run simulation.cmd**. The packaged Windows release includes **MuJoCo Runner.exe**. In its viewer, **N** and **F** reposition the test target where one exists. Open **SO-101 firmware demo** or **Sensor bench demo** to try a pre-wired project.
+**Export project…** also includes the selected parts, board profile, firmware, manifest, bridge, emulator and runner. Extract the ZIP and double-click **Run simulation.cmd**. Windows exports include **MuJoCo Runner.exe** when the optional packaged runner is installed in `desktop/bin/`. Source-only exports use Python with MuJoCo and Node.js. In its viewer, **N** and **F** reposition the test target where one exists. Open **SO-101 firmware demo** or **Sensor bench demo** to try a pre-wired project.
 
 The local workspace saves the last imported path, confirmed mounts, component attachments and bindings in `%LOCALAPPDATA%\PID Payloads\library.sqlite3`. Keep the source robot and its assets together when reopening the workspace. Saving the scene or exporting the project creates an independent, portable copy.
 

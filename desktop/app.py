@@ -696,6 +696,7 @@ class Shell:
     def __init__(self, root):
         self.root, self.library = root, None
         self.catalogue_handoff = self.catalogue_job = None
+        self.catalogue_import = None
         setup(root)
         root.geometry("1230x790")
         root.minsize(970, 660)
@@ -719,23 +720,34 @@ class Shell:
         self.catalogue_job = self.root.after(250, self.check_catalogue_handoff)
 
     def check_catalogue_handoff(self):
-        try:
-            part_id, result = self.catalogue_handoff.requests.get_nowait()
-        except Empty:
-            pass
-        else:
-            if result.set_running_or_notify_cancel():
-                result.set_result(self.import_website_part(part_id))
-        if self.catalogue_handoff is not None:
-            self.catalogue_job = self.root.after(250, self.check_catalogue_handoff)
+        if self.catalogue_import is not None:
+            library, part_id, reply, download = self.catalogue_import
+            if reply.cancelled():
+                self.catalogue_import = None
+            elif download.done():
+                self.catalogue_import = None
+                if reply.set_running_or_notify_cancel():
+                    reply.set_result(self.finish_catalogue_import(library, part_id, download))
+        if self.catalogue_import is None:
+            try:
+                part_id, reply = self.catalogue_handoff.requests.get_nowait()
+            except Empty:
+                pass
+            else:
+                if self.library is None:
+                    if reply.set_running_or_notify_cancel():
+                        reply.set_result((409, "Open the destination project in Actuate, then try again."))
+                elif not reply.cancelled():
+                    self.catalogue_import = (
+                        self.library, part_id, reply, self.catalogue_client.fetch_bundle(part_id),
+                    )
+        self.catalogue_job = self.root.after(100, self.check_catalogue_handoff)
 
-    def import_website_part(self, part_id):
-        library = self.library
-        if library is None:
-            return 409, "Open the destination project in Actuate, then try again."
+    def finish_catalogue_import(self, library, part_id, download):
+        if self.library is not library:
+            return 409, "The destination project changed while loading the part. Open it and try again."
         try:
-            bundle = self.catalogue_client.bundle(part_id)
-            library.save_catalogue_part(part_id, self.catalogue_client.base, bundle)
+            library.save_catalogue_part(part_id, self.catalogue_client.base, download.result())
         except (ValueError, OSError, sqlite3.Error, CatalogueError) as err:
             return 400, str(err)
         return 200, f"Added to library · {library.project.name}"
@@ -791,6 +803,10 @@ class Shell:
             self.library.store.db.close()
         if self.catalogue_handoff is not None:
             self.root.after_cancel(self.catalogue_job)
+            if self.catalogue_import is not None:
+                _, _, reply, _ = self.catalogue_import
+                if reply.set_running_or_notify_cancel():
+                    reply.set_result((503, "Actuate closed before saving the part."))
             self.catalogue_handoff.close()
             self.catalogue_handoff = None
         self.root.destroy()

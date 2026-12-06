@@ -9,9 +9,12 @@ http://localhost:8000 and can be changed with the PID_CATALOGUE_URL environment 
 """
 
 import base64
+from concurrent.futures import Future
+from http.client import HTTPException
 import json
 import os
 import sqlite3
+from threading import Thread
 import tkinter as tk
 import urllib.error
 import urllib.parse
@@ -50,11 +53,12 @@ class CatalogueClient:
                 return response.read()
         except urllib.error.HTTPError as err:
             try:
-                detail = json.loads(err.read()).get("detail", err.reason)
+                body = json.loads(err.read())
+                detail = body.get("detail", err.reason) if isinstance(body, dict) else err.reason
             except ValueError:
                 detail = err.reason
             raise CatalogueError(f"The catalogue said: {detail}") from err
-        except (urllib.error.URLError, OSError) as err:
+        except (urllib.error.URLError, HTTPException, OSError) as err:
             raise CatalogueError(
                 f"Can't reach the catalogue at {self.base}.\n\n"
                 "Start it from the repository with:\n"
@@ -83,6 +87,20 @@ class CatalogueClient:
     def bundle(self, part_id):
         """Model + behaviour + newest profile, in the website's pid-part/1 format."""
         return json.loads(self._request(f"/api/parts/{urllib.parse.quote(part_id)}/bundle"))
+
+
+    def fetch_bundle(self, part_id):
+        """Fetch only the HTTP data off-thread. The caller applies it on the UI thread."""
+        result = Future()
+
+        def fetch():
+            try:
+                result.set_result(self.bundle(part_id))
+            except (CatalogueError, OSError, ValueError) as err:
+                result.set_exception(err)
+
+        Thread(target=fetch, daemon=True, name="catalogue-bundle").start()
+        return result
 
 
 def price_range(part):
@@ -155,6 +173,8 @@ class CataloguePanel(tk.Frame):
         self.client = client or CatalogueClient()
         self.local_ids, self.open_local, self.use_model = set(local_ids), open_local, use_model
         self.save_part = save_part
+        self.save_job = None
+        self.bind("<Destroy>", self.cancel_save_poll)
         self.all_parts, self.images, self.selected = [], {}, None
 
         top = tk.Frame(self, bg=PAPER, padx=18, pady=12)
@@ -428,14 +448,32 @@ class CataloguePanel(tk.Frame):
 
         ttk.Button(form, text="Post review", style="Primary.TButton", command=post).pack(anchor="w")
 
+    def cancel_save_poll(self, event):
+        if event.widget is self and self.save_job is not None:
+            self.after_cancel(self.save_job)
+            self.save_job = None
+
     def save_in_library(self, part, feedback):
+        if self.save_job is not None:
+            feedback.set("Another part is being added. Try again in a moment.")
+            return
         part_id = part["id"]
-        try:
-            self.save_part(part_id, self.client.base, self.client.bundle(part_id))
-        except (CatalogueError, OSError, sqlite3.Error, ValueError) as err:
-            feedback.set(f"Couldn't save catalogue part: {err}")
-        else:
-            feedback.set("Added to library")
+        download = self.client.fetch_bundle(part_id)
+        feedback.set("Adding…")
+
+        def finish():
+            self.save_job = None
+            if not download.done():
+                self.save_job = self.after(100, finish)
+                return
+            try:
+                self.save_part(part_id, self.client.base, download.result())
+            except (CatalogueError, OSError, sqlite3.Error, ValueError) as err:
+                feedback.set(f"Couldn't save catalogue part: {err}")
+            else:
+                feedback.set("Added to library")
+
+        self.save_job = self.after(100, finish)
 
     def use_in_project(self, part):
         """Fetch the catalogue model and add its supported component to the simulation."""

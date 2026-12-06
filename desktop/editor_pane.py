@@ -157,8 +157,8 @@ def configure_display():
         ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 
-def compile_sketch(sketch, fqbn, cli, events, companions):
-    """Worker thread: compile with Arduino CLI; report ("compiled", (sketch, hex)) or ("error", msg)."""
+def compile_sketch(sketch, fqbn, cli, events, companions, assembly):
+    """Worker thread: compile with Arduino CLI; report the build together with the expected assembly."""
     try:
         with tempfile.TemporaryDirectory(prefix="pid-compile-") as temp:
             folder = Path(temp)
@@ -175,7 +175,7 @@ def compile_sketch(sketch, fqbn, cli, events, companions):
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if result.returncode:
                 raise ValueError((result.stderr or result.stdout).strip())
-            events.put(("compiled", (sketch, (folder / "build" / "Robot.ino.hex").read_bytes())))
+            events.put(("compiled", (sketch, (folder / "build" / "Robot.ino.hex").read_bytes(), assembly)))
     except Exception as err:  # reported to the user in the pane
         events.put(("error", str(err)))
 
@@ -209,7 +209,14 @@ def simulate(temp, robot, sketch, board, fqbn, cli, events, companions):
             with zipfile.ZipFile(bundle) as archive:
                 archive.extractall(project)
             runner = project / "MuJoCo Runner.exe"
-            command = [str(runner)] if runner.exists() else [sys.executable, "run_sim.py"]
+            if os.name == "nt" and runner.is_file():
+                command = [str(runner)]
+            else:
+                python = sys.executable
+                if sys.platform == "darwin":
+                    launcher = Path(sys.executable).with_name("mjpython")
+                    python = str(launcher) if launcher.is_file() else "mjpython"
+                command = [python, "run_sim.py"]
             events.put(("status", "Simulation running"))
             subprocess.run(command + ["--project", "."], cwd=project, check=True,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -637,6 +644,24 @@ class EditorPane(ttk.Frame):
                 self.note.set(message)
         self.poll_job = self.after(200, self.poll)
 
+    def build_assembly(self):
+        library = self.library
+        simulation = library.simulation
+        store = library.store
+        picks = store.picks()
+        board = picks.get("board")
+        sensor = picks.get("sensor")
+        return (
+            simulation.doc,
+            simulation.doc.path.read_bytes() if simulation.doc else None,
+            picks,
+            store.scene_target(),
+            store.bindings(),
+            {key: value.get().strip() for key, value in library.binding_fields.items()},
+            tuple(store.asset(board, role) for role in ("model", "source", "firmware")) if board else None,
+            store.asset(sensor, "model") if sensor else None,
+        )
+
     def test(self):
         """Compile the saved sketch, attach it to this project, and run it in the Simulation tab."""
         cli = shutil.which("arduino-cli")
@@ -668,7 +693,12 @@ class EditorPane(ttk.Frame):
             self.note.set(simulation.info.get())
             return
         if self.library.project:
-            worker, args = compile_sketch, (sketch, fqbn, cli, self.events, companions)
+            try:
+                assembly = self.build_assembly()
+            except (OSError, sqlite3.Error) as err:
+                self.note.set(f"Couldn't read the build's assembly: {err}")
+                return
+            worker, args = compile_sketch, (sketch, fqbn, cli, self.events, companions, assembly)
         else:
             temp = tempfile.TemporaryDirectory(prefix="pid-test-")
             try:
@@ -686,16 +716,19 @@ class EditorPane(ttk.Frame):
         self.note.set("Compiling saved sketch for " + fqbn)
         threading.Thread(target=worker, daemon=True, args=args).start()
 
-    def run_compiled(self, sketch, firmware):
-        """Back on the UI thread: attach the new build and run it on the robot in Simulation."""
+    def run_compiled(self, sketch, firmware, assembly):
+        """Attach and run only when the project still matches the captured assembly."""
         store = self.library.store
         try:
+            if self.build_assembly() != assembly:
+                self.note.set("Robot, wiring, or attached firmware changed during the build. Run again.")
+                self.refresh()
+                return
             with tempfile.TemporaryDirectory(prefix="pid-build-") as temp:
                 source, hexfile = Path(temp) / "Robot.ino", Path(temp) / "Robot.ino.hex"
                 source.write_bytes(sketch)
                 hexfile.write_bytes(firmware)
-                store.attach(self.board, "source", source)
-                store.attach(self.board, "firmware", hexfile)
+                store.attach_build(self.board, source, hexfile)
         except (ValueError, OSError, sqlite3.Error) as err:
             self.note.set(f"Built, but couldn't attach the firmware: {err}")
             self.refresh()

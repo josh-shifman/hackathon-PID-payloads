@@ -3,7 +3,7 @@
 from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-from queue import Full, Queue
+from queue import Empty, Full, Queue
 import re
 from threading import Thread
 from urllib.parse import urlsplit
@@ -103,5 +103,12 @@ class CatalogueHandoff:
 
     def close(self):
         self.server.shutdown()
+        while True:
+            try:
+                _, reply = self.requests.get_nowait()
+            except Empty:
+                break
+            if reply.set_running_or_notify_cancel():
+                reply.set_result((503, "Actuate closed before saving the part."))
         self.server.server_close()
         self.thread.join()

@@ -242,6 +242,15 @@ class Workspace:
                 (part_id, role, path.name, data),
             )
 
+    def attach_build(self, part_id, source, firmware):
+        part = CATALOG[part_id]
+        files = [
+            (part_id, role, path.name, validate_asset(part, role, path))
+            for role, path in (("source", source), ("firmware", firmware))
+        ]
+        with self.db:
+            self.db.executemany("INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?)", files)
+
     def load_example(self, target="bench"):
         folder = ROOT / "examples" / "RangeControl"
         files = []

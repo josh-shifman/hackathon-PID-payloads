@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+/desktop/bin/MuJoCo Runner.exe
+/SO-101 MuJoCo demo/MuJoCo Runner.exe
+/SO-101 MuJoCo demo.zip
